@@ -41,6 +41,11 @@
          border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; }
   input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
   textarea { min-height: 80px; resize: vertical; }
+  .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 10px; }
+  .filters select { padding: 9px 10px; font-size: 15px; }
+  .filters select.on { border-color: var(--primary); border-width: 2px; padding: 8px 9px; font-weight: 600; }
+  .filters .reset { grid-column: 1 / -1; border: none; background: none; color: var(--muted); font: inherit;
+                    font-size: 14px; text-decoration: underline; padding: 0; text-align: left; cursor: pointer; }
   .chips { display: flex; gap: 6px; overflow-x: auto; margin: 10px 0 12px; padding-bottom: 2px; }
   .chip { flex: none; border: none; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 14px; cursor: pointer; }
   .chip.active { background: var(--primary); color: var(--on-primary); }
@@ -92,6 +97,7 @@
   </header>
   <div id="syncBar"></div>
   <input id="search" type="search" placeholder="Пошук: номер, тип, локація…" oninput="renderList()">
+  <div id="filters" class="filters"></div>
   <div id="chips" class="chips"></div>
   <div id="list"><div class="loader">Завантаження…</div></div>
   <div class="bottom"><div class="bottom-inner">
@@ -237,7 +243,7 @@ function recompute() {
   const rows = SERVER.rows.map(r => Object.assign({}, r));
   QUEUE.forEach(op => applyOp(rows, op));
   DATA = Object.assign({}, SERVER, { rows: rows });
-  renderChips(); renderList(); renderSync();
+  renderFilters(); renderChips(); renderList(); renderSync();
 }
 
 function applyOp(rows, op) {
@@ -435,12 +441,61 @@ function statusClass(s) {
   return 'gray';
 }
 
+// ----- фільтри за полями (Локація, Модифікація, …) — список у Code.gs → CONFIG.FILTERS -----
+const SEL = {};                 // поле → вибране значення; '' = усі; EMPTY = «не вказано»
+const EMPTY = '\u0000empty';
+
+function filterFields() {
+  const names = (DATA.config.filters || []);
+  return names.filter(n => DATA.fields.some(f => f.name === n));
+}
+
+/** Борти з урахуванням фільтрів за полями (без фільтра статусу й пошуку). */
+function baseRows() {
+  return DATA.rows.filter(r => Object.keys(SEL).every(f => {
+    const want = SEL[f], v = String(r[f] == null ? '' : r[f]).trim();
+    return !want || (want === EMPTY ? !v : v === want);
+  }));
+}
+
+function renderFilters() {
+  const box = document.getElementById('filters');
+  const fields = filterFields();
+  Object.keys(SEL).forEach(f => { if (fields.indexOf(f) === -1) delete SEL[f]; });
+  if (!fields.length) { box.innerHTML = ''; return; }
+  let html = '';
+  fields.forEach(f => {
+    const def = DATA.fields.find(x => x.name === f);
+    const seen = {}; let hasEmpty = false;
+    DATA.rows.forEach(r => { const v = String(r[f] == null ? '' : r[f]).trim(); if (v) seen[v] = 1; else hasEmpty = true; });
+    let values = (def.options || []).filter(o => seen[o]);
+    Object.keys(seen).sort((a, b) => a.localeCompare(b, 'uk', { numeric: true }))
+      .forEach(v => { if (values.indexOf(v) === -1) values.push(v); });
+    const cur = SEL[f] || '';
+    if (cur && cur !== EMPTY && values.indexOf(cur) === -1) values.unshift(cur);
+    html += '<select class="' + (cur ? 'on' : '') + '" data-f="' + esc(f) + '" onchange="setSel(this.dataset.f, this.value)" aria-label="' + esc(f) + '">' +
+      '<option value="">' + esc(f) + ': усі</option>' +
+      values.map(v => '<option value="' + esc(v) + '"' + (cur === v ? ' selected' : '') + '>' + esc(f) + ': ' + esc(v) + '</option>').join('') +
+      (hasEmpty || cur === EMPTY ? '<option value="' + EMPTY + '"' + (cur === EMPTY ? ' selected' : '') + '>' + esc(f) + ': не вказано</option>' : '') +
+      '</select>';
+  });
+  if (Object.keys(SEL).some(f => SEL[f]) || FILTER) html += '<button class="reset" onclick="resetFilters()">Скинути всі фільтри</button>';
+  box.innerHTML = html;
+}
+
+function setSel(f, v) { if (v) SEL[f] = v; else delete SEL[f]; renderFilters(); renderChips(); renderList(); }
+function resetFilters() {
+  Object.keys(SEL).forEach(f => delete SEL[f]); FILTER = '';
+  document.getElementById('search').value = '';
+  renderFilters(); renderChips(); renderList();
+}
+
 function renderChips() {
-  const st = DATA.config.status, counts = {};
-  DATA.rows.forEach(r => { const v = (r[st] || '').trim(); if (v) counts[v] = (counts[v] || 0) + 1; });
+  const st = DATA.config.status, counts = {}, base = baseRows();
+  base.forEach(r => { const v = (r[st] || '').trim(); if (v) counts[v] = (counts[v] || 0) + 1; });
   const names = Object.keys(counts).sort();
   if (FILTER && !counts[FILTER]) FILTER = '';
-  let html = '<button class="chip ' + (FILTER ? 'gray' : 'active') + '" onclick="setFilter(\'\')">Усі ' + DATA.rows.length + '</button>';
+  let html = '<button class="chip ' + (FILTER ? 'gray' : 'active') + '" onclick="setFilter(\'\')">Усі ' + base.length + '</button>';
   names.forEach(n => {
     html += '<button class="chip ' + (FILTER === n ? 'active' : statusClass(n)) + '" data-v="' + esc(n) +
             '" onclick="setFilter(this.dataset.v)">' + esc(n) + ' ' + counts[n] + '</button>';
@@ -448,12 +503,12 @@ function renderChips() {
   document.getElementById('chips').innerHTML = names.length ? html : '';
 }
 
-function setFilter(v) { FILTER = v; renderChips(); renderList(); }
+function setFilter(v) { FILTER = v; renderFilters(); renderChips(); renderList(); }
 
 function renderList() {
   if (!DATA) return;
   const c = DATA.config, q = document.getElementById('search').value.trim().toLowerCase();
-  const rows = DATA.rows
+  const rows = baseRows()
     .filter(r => !FILTER || (r[c.status] || '').trim() === FILTER)
     .filter(r => !q || Object.keys(r).some(k => k.charAt(0) !== '_' && String(r[k]).toLowerCase().indexOf(q) !== -1))
     .sort((a, b) => String(a[c.key]).localeCompare(String(b[c.key]), 'uk', { numeric: true }));
