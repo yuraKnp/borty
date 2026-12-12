@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Облік бортів</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1d1d1b">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Борти">
+<style>
+  :root {
+    --bg: #f4f4f2; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e2de;
+    --primary: #1d1d1b; --on-primary: #fff;
+    --ok-bg: #e6f2dc; --ok: #2f5f0e; --warn-bg: #fbeed6; --warn: #7a4a06;
+    --bad-bg: #fbe5e5; --bad: #8f2222; --gray-bg: #ececea; --gray: #55554f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #222220; --text: #ededeb; --muted: #a3a39e; --line: #353532;
+      --primary: #ededeb; --on-primary: #161615;
+      --ok-bg: #213314; --ok: #b5dc8c; --warn-bg: #3a2a0e; --warn: #f2c675;
+      --bad-bg: #3d1a1a; --bad: #f2a3a3; --gray-bg: #2e2e2b; --gray: #c4c4bf;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  /* Свайп для оновлення вимкнено: сторінка не прокручується, прокручується лише #app */
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  #app { height: 100%; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  body { margin: 0; font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 14px 14px 96px; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  header h1 { font-size: 20px; font-weight: 600; margin: 0; flex: 1; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .icon-btn { border: none; background: none; color: var(--text); font-size: 22px; padding: 6px 8px; cursor: pointer; }
+  input, select, textarea { width: 100%; font: inherit; color: var(--text); background: var(--card);
+         border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+  textarea { min-height: 80px; resize: vertical; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; margin: 10px 0 12px; padding-bottom: 2px; }
+  .chip { flex: none; border: none; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+  .chip.active { background: var(--primary); color: var(--on-primary); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+          margin-bottom: 8px; cursor: pointer; }
+  .card:active { transform: scale(0.99); }
+  .card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .card-id { font-size: 17px; font-weight: 600; }
+  .badge { font-size: 12px; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+  .ok { background: var(--ok-bg); color: var(--ok); } .warn { background: var(--warn-bg); color: var(--warn); }
+  .bad { background: var(--bad-bg); color: var(--bad); } .gray { background: var(--gray-bg); color: var(--gray); }
+  .bottom { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+            background: var(--bg); border-top: 1px solid var(--line); }
+  .bottom-inner { max-width: 560px; margin: 0 auto; display: flex; gap: 8px; }
+  .btn { flex: 1; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 10px;
+         padding: 13px; font: inherit; font-weight: 600; cursor: pointer; }
+  .btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); flex: 2; }
+  .btn.danger { color: var(--bad); border-color: var(--bad); }
+  .btn.danger-fill { background: var(--bad); color: #fff; border-color: var(--bad); }
+  .btn:disabled { opacity: .5; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .meta { font-size: 13px; color: var(--muted); margin: 4px 0 14px; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 10px; }
+  .toast { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); max-width: 92%; padding: 10px 16px;
+           border-radius: 10px; font-size: 14px; z-index: 10; display: none; }
+  .toast.show { display: block; } .toast.err { background: var(--bad); color: #fff; } .toast.okk { background: var(--primary); color: var(--on-primary); }
+  .loader { text-align: center; padding: 60px 0; color: var(--muted); }
+  .hidden { display: none !important; }
+  .sync { border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; font-size: 14px; display: flex;
+          align-items: center; gap: 10px; }
+  .sync .txt { flex: 1; }
+  .sync button { border: none; border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px;
+                 font-weight: 600; cursor: pointer; background: rgba(0,0,0,.08); color: inherit; }
+  .pend { font-size: 12px; color: var(--warn); margin-left: 6px; }
+</style>
+</head>
+<body>
+<div id="app">
+<div id="toast" class="toast"></div>
+
+<!-- СПИСОК -->
+<div id="listView" class="wrap">
+  <header>
+    <h1 id="title">Облік бортів</h1>
+    <span id="count" class="muted"></span>
+    <button class="icon-btn" onclick="refresh()" aria-label="Оновити">⟳</button>
+    <button class="icon-btn" onclick="showSetup()" aria-label="Налаштування">⚙</button>
+  </header>
+  <div id="syncBar"></div>
+  <input id="search" type="search" placeholder="Пошук: номер, тип, локація…" oninput="renderList()">
+  <div id="chips" class="chips"></div>
+  <div id="list"><div class="loader">Завантаження…</div></div>
+  <div class="bottom"><div class="bottom-inner">
+    <button class="btn" onclick="openReport()">📋 Звіт</button>
+    <button class="btn primary" onclick="openForm(null)">＋ Додати борт</button>
+  </div></div>
+</div>
+
+<!-- ВХІД / НАЛАШТУВАННЯ -->
+<div id="setupView" class="wrap hidden">
+  <header><h1>Облік бортів</h1></header>
+  <div id="loginBox">
+    <div class="field"><label for="setupUrl">Адреса API (з Apps Script, закінчується на /exec)</label>
+      <input id="setupUrl" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec"></div>
+    <div class="field"><label for="setupCode">Код доступу</label>
+      <input id="setupCode" autocomplete="off" autocapitalize="characters" placeholder="ABCD2345"
+             onkeydown="if(event.key==='Enter')doLogin()"></div>
+    <button id="loginBtn" class="btn primary" style="width:100%" onclick="doLogin()">Увійти</button>
+  </div>
+  <div id="logoutBox" class="hidden">
+    <div class="meta">Ви увійшли як <b id="who"></b></div>
+    <button class="btn" style="width:100%;margin-bottom:8px" onclick="closeSetup()">← Назад до списку</button>
+    <button class="btn danger" style="width:100%" onclick="logout()">Вийти</button>
+  </div>
+  <div id="setupErr" class="meta" style="color:var(--bad);margin-top:12px"></div>
+</div>
+
+<!-- ЗВІТ -->
+<div id="reportView" class="wrap hidden">
+  <header>
+    <button class="icon-btn" onclick="showList()" aria-label="Назад">←</button>
+    <h1>Звіт</h1>
+    <span id="reportCount" class="muted"></span>
+  </header>
+  <div class="meta">Текст можна підправити перед копіюванням.</div>
+  <textarea id="reportText" spellcheck="false" style="min-height:60vh;font-size:15px;line-height:1.45"></textarea>
+  <div class="bottom"><div class="bottom-inner">
+    <button class="btn primary" onclick="copyReport()">Копіювати</button>
+  </div></div>
+</div>
+
+<!-- ФОРМА -->
+<div id="formView" class="wrap hidden">
+  <header>
+    <button class="icon-btn" onclick="showList()" aria-label="Назад">←</button>
+    <h1 id="formTitle"></h1>
+  </header>
+  <div id="formMeta" class="meta"></div>
+  <form id="form" onsubmit="save(event)"></form>
+  <div class="bottom">
+    <div id="confirmMsg" class="hidden" style="max-width:560px;margin:0 auto 10px;text-align:center;color:var(--bad);font-weight:600"></div>
+    <div class="bottom-inner" id="formButtons"></div>
+  </div>
+</div>
+
+</div>
+<script>
+// SERVER — останні дані з таблиці (зберігаються на телефоні); QUEUE — зміни, ще не відправлені;
+// DATA — те, що бачить користувач (SERVER + QUEUE).
+let SERVER = null, DATA = null, QUEUE = [], FAILED = [], FILTER = '', EDITING = null;
+let SYNCING = false, INFLIGHT = [], OFFLINE = !navigator.onLine, LAST_ERROR = '';
+const LS_Q = 'borty_queue_v1', LS_D = 'borty_data_v1', LS_A = 'borty_auth_v1';
+
+// ----- пам'ять телефона -----
+const STORE = (() => {
+  try { localStorage.setItem('borty_test', '1'); localStorage.removeItem('borty_test'); return true; }
+  catch (e) { return false; }
+})();
+function lsGet(k) { if (!STORE) return null; try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+function lsSet(k, v) { if (!STORE) return; try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function persist() { lsSet(LS_Q, { queue: QUEUE, failed: FAILED }); }
+let AUTH = lsGet(LS_A);   // { url, code, user }
+(function restore() {
+  const q = lsGet(LS_Q);
+  if (q) { QUEUE = q.queue || []; FAILED = q.failed || []; }
+})();
+
+function norm(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
+function err(msg, kind) { const e = new Error(msg); e.kind = kind; return e; }
+
+// ----- зв'язок з таблицею (Apps Script) -----
+async function api(payload, auth) {
+  auth = auth || AUTH;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 45000);
+  let res;
+  try {
+    res = await fetch(auth.url, { method: 'POST', redirect: 'follow', signal: ctrl.signal,
+      body: JSON.stringify(Object.assign({ code: auth.code }, payload)) });
+  } catch (e) {
+    throw err('Немає зв\'язку з таблицею', 'network');
+  } finally { clearTimeout(timer); }
+  let j;
+  try { j = await res.json(); }
+  catch (e) { throw err('Таблиця відповіла незрозуміло (HTTP ' + res.status + '). Перевірте адресу і налаштування розгортання.', 'retry'); }
+  if (!j.ok) throw err(j.error || 'Невідома помилка', j.kind || 'retry');
+  return j;
+}
+
+// ----- запуск і завантаження -----
+function start() {
+  if (!AUTH) { showSetup(); return; }
+  const cached = lsGet(LS_D);
+  if (cached) setServer(cached, true);
+  else document.getElementById('list').innerHTML = '<div class="loader">Завантаження…</div>';
+  refresh();
+}
+
+async function refresh() {
+  if (!AUTH) return;
+  if (QUEUE.length) return flush();          // відправка змін і так поверне свіжі дані
+  try {
+    const j = await api({ action: 'getData' });
+    OFFLINE = false; LAST_ERROR = '';
+    setServer(j.data);
+  } catch (e) { handleError(e); }
+}
+const load = refresh;
+
+function handleError(e) {
+  if (e.kind === 'auth') { toast(e.message, true); logout(true); return; }
+  if (e.kind === 'network') OFFLINE = true; else LAST_ERROR = e.message;
+  if (!SERVER) {
+    document.getElementById('list').innerHTML = '<div class="empty">' + esc(OFFLINE
+      ? 'Немає зв\'язку, а дані ще жодного разу не завантажувалися. Відкрийте застосунок, коли з\'явиться інтернет.'
+      : e.message) + '<br><br><button class="btn" onclick="refresh()">Спробувати ще</button></div>';
+  }
+  renderSync();
+}
+
+function setServer(d, fromCache) {
+  SERVER = d;
+  if (!fromCache) { d.savedAt = Date.now(); lsSet(LS_D, d); }
+  document.getElementById('title').textContent = d.config.title;
+  document.title = d.config.title;
+  recompute();
+}
+
+/** DATA = SERVER + застосовані локальні зміни з черги. */
+function recompute() {
+  if (!SERVER) return;
+  const rows = SERVER.rows.map(r => Object.assign({}, r));
+  QUEUE.forEach(op => applyOp(rows, op));
+  DATA = Object.assign({}, SERVER, { rows: rows });
+  renderChips(); renderList(); renderSync();
+}
+
+function applyOp(rows, op) {
+  const key = SERVER.config.key;
+  if (op.op === 'delete') {
+    const i = rows.findIndex(r => norm(r[key]) === norm(op.key));
+    if (i !== -1) rows.splice(i, 1);
+    return;
+  }
+  if (op.originalKey) {
+    const r = rows.find(r => norm(r[key]) === norm(op.originalKey));
+    if (r) Object.assign(r, op.record, { _pending: true });
+  } else {
+    const r = { _pending: true };
+    SERVER.fields.forEach(f => { r[f.name] = ''; });
+    rows.push(Object.assign(r, op.record));
+  }
+}
+
+// ----- черга змін -----
+function currentKey(op) { return op.op === 'delete' ? op.key : op.record[SERVER.config.key]; }
+
+function enqueue(op) {
+  // Нову зміну зливаємо з ще не відправленою зміною того самого борту (крім тих, що вже відправляються).
+  const target = op.op === 'delete' ? op.key : op.originalKey;
+  const i = target ? QUEUE.findIndex(q => INFLIGHT.indexOf(q.id) === -1 && q.op === 'save' && norm(currentKey(q)) === norm(target)) : -1;
+  if (i !== -1) {
+    const q = QUEUE[i];
+    if (op.op === 'save') { Object.assign(q.record, op.record); q.ts = op.ts; }
+    else if (!q.originalKey) QUEUE.splice(i, 1);    // додали й одразу видалили — у таблицю нічого не йде
+    else QUEUE[i] = { id: q.id, op: 'delete', key: q.originalKey, originalUpdated: q.originalUpdated, ts: op.ts };
+  } else {
+    op.id = uid(); QUEUE.push(op);
+  }
+  persist(); recompute();
+}
+
+/** Після успішної зміни наступні зміни того ж борту беруть свіжу позначку «Оновлено». */
+function rebase(done, d) {
+  if (done.op === 'delete') return;
+  const c = d.config, oldKey = done.originalKey || done.record[c.key], newKey = done.record[c.key];
+  const row = d.rows.find(r => norm(r[c.key]) === norm(newKey));
+  const upd = row && c.hasUpdated ? row[c.updated] : null;
+  QUEUE.forEach(q => {
+    if (q.op === 'save' && q.originalKey && norm(q.originalKey) === norm(oldKey)) { q.originalKey = newKey; q.originalUpdated = upd; }
+    if (q.op === 'delete' && norm(q.key) === norm(oldKey)) { q.key = newKey; q.originalUpdated = upd; }
+  });
+}
+
+async function flush() {
+  if (SYNCING || !AUTH) return;
+  if (!QUEUE.length) { renderSync(); return; }
+  SYNCING = true;
+  const batch = QUEUE.slice();
+  INFLIGHT = batch.map(o => o.id);
+  renderSync();
+  try {
+    const j = await api({ action: 'sync', ops: batch });
+    OFFLINE = false; LAST_ERROR = '';
+    const finished = {};
+    let conflicts = 0;
+    j.results.forEach(r => {
+      const op = batch.find(o => o.id === r.id);
+      if (r.ok) { finished[r.id] = true; rebase(op, j.data); }
+      else if (r.kind === 'conflict') { finished[r.id] = true; conflicts++; FAILED.push({ text: describe(op), error: r.error }); }
+      else LAST_ERROR = r.error;
+    });
+    QUEUE = QUEUE.filter(o => !finished[o.id]);
+    SYNCING = false; INFLIGHT = [];
+    persist();
+    setServer(j.data);
+    if (conflicts) toast('Не застосовано змін: ' + conflicts + '. Деталі — вгорі списку.', true);
+    else if (!QUEUE.length && batch.some(o => Date.now() - (o.ts || 0) > 5000)) toast('Усі зміни відправлено в таблицю');
+    if (QUEUE.some(o => batch.every(b => b.id !== o.id))) flush();   // зміни, внесені під час відправки
+  } catch (e) {
+    SYNCING = false; INFLIGHT = [];
+    handleError(e);
+  }
+}
+
+function describe(op) {
+  if (!op) return 'Зміна';
+  if (op.op === 'delete') return 'Видалення борту ' + op.key;
+  return op.originalKey ? 'Зміна борту ' + op.originalKey : 'Додавання борту ' + op.record[SERVER.config.key];
+}
+
+function ago(ts) {
+  if (!ts) return '';
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'щойно';
+  if (m < 60) return m + ' хв тому';
+  const h = Math.round(m / 60);
+  return h < 48 ? h + ' год тому' : Math.round(h / 24) + ' дн тому';
+}
+
+function renderSync() {
+  const bar = document.getElementById('syncBar');
+  let html = '';
+  if (QUEUE.length) {
+    const state = SYNCING ? 'відправляю…' : (OFFLINE ? 'немає зв\'язку, відправлю автоматично' : 'очікує відправки');
+    html += '<div class="sync warn"><span class="txt">⏳ Не відправлено змін: <b>' + QUEUE.length + '</b> — ' + state +
+      (LAST_ERROR && !OFFLINE ? '<br>Помилка: ' + esc(LAST_ERROR) : '') +
+      (STORE ? '' : '<br><b>Не закривайте застосунок:</b> браузер не дозволяє зберегти зміни.') +
+      '</span>' + (SYNCING ? '' : '<button onclick="flush()">Відправити</button>') + '</div>';
+  } else if (OFFLINE && SERVER) {
+    html += '<div class="sync gray"><span class="txt">Немає зв\'язку. Дані станом на ' + ago(SERVER.savedAt) +
+      '. Зміни збережуться на телефоні й відправляться пізніше.</span></div>';
+  } else if (LAST_ERROR) {
+    html += '<div class="sync gray"><span class="txt">Помилка: ' + esc(LAST_ERROR) + '</span><button onclick="refresh()">Ще раз</button></div>';
+  }
+  if (FAILED.length) {
+    html += '<div class="sync bad" style="display:block"><b>⚠️ Не застосовано змін: ' + FAILED.length + '</b>' +
+      FAILED.map(f => '<div style="margin-top:6px">• ' + esc(f.text) + ': ' + esc(f.error) + '</div>').join('') +
+      '<div style="margin-top:8px">Перевірте ці борти й за потреби внесіть зміни ще раз.</div>' +
+      '<button style="margin-top:8px" onclick="FAILED=[];persist();renderSync()">Зрозуміло</button></div>';
+  }
+  bar.innerHTML = html;
+}
+
+window.addEventListener('online', () => { OFFLINE = false; QUEUE.length ? flush() : refresh(); });
+window.addEventListener('offline', () => { OFFLINE = true; renderSync(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && AUTH && navigator.onLine) refresh(); });
+setInterval(() => { if (QUEUE.length && !SYNCING) flush(); }, 20000);
+
+// ----- вхід -----
+function showSetup() {
+  ['listView', 'formView', 'reportView'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  document.getElementById('setupView').classList.remove('hidden');
+  document.getElementById('setupUrl').value = AUTH ? AUTH.url : '';
+  document.getElementById('setupCode').value = '';
+  document.getElementById('logoutBox').classList.toggle('hidden', !AUTH);
+  document.getElementById('loginBox').classList.toggle('hidden', !!AUTH);
+  if (AUTH) document.getElementById('who').textContent = AUTH.user || '';
+  const m = /[#&]api=([^&]+)/.exec(location.hash);   // посилання виду …/#api=<адреса> заповнює адресу саме
+  if (!AUTH && m) document.getElementById('setupUrl').value = decodeURIComponent(m[1]);
+  document.getElementById('setupErr').textContent = '';
+}
+
+async function doLogin() {
+  const url = document.getElementById('setupUrl').value.trim();
+  const code = document.getElementById('setupCode').value.trim();
+  const errBox = document.getElementById('setupErr');
+  if (!/^https?:\/\/\S+$/.test(url)) { errBox.textContent = 'Вставте адресу API (закінчується на /exec)'; return; }
+  if (!code) { errBox.textContent = 'Введіть код доступу'; return; }
+  const btn = document.getElementById('loginBtn');
+  btn.disabled = true; errBox.textContent = 'Перевіряю…';
+  try {
+    const j = await api({ action: 'ping' }, { url: url, code: code });
+    AUTH = { url: url, code: code, user: j.user };
+    lsSet(LS_A, AUTH);
+    errBox.textContent = '';
+    document.getElementById('setupView').classList.add('hidden');
+    document.getElementById('listView').classList.remove('hidden');
+    start();
+  } catch (e) {
+    errBox.textContent = e.kind === 'network' ? 'Немає зв\'язку або неправильна адреса.' : e.message;
+  } finally { btn.disabled = false; }
+}
+
+function closeSetup() {
+  document.getElementById('setupView').classList.add('hidden');
+  document.getElementById('listView').classList.remove('hidden');
+}
+
+function logout(forced) {
+  if (!forced && QUEUE.length && !confirmLogout()) return;
+  AUTH = null; lsSet(LS_A, null);
+  if (!forced) { SERVER = null; DATA = null; lsSet(LS_D, null); }
+  showSetup();
+}
+function confirmLogout() {
+  const box = document.getElementById('setupErr');
+  if (box.dataset.sure === '1') { box.dataset.sure = ''; return true; }
+  box.dataset.sure = '1';
+  box.textContent = 'Є невідправлені зміни (' + QUEUE.length + '). Вони лишаться на телефоні й відправляться після наступного входу. Натисніть «Вийти» ще раз для підтвердження.';
+  return false;
+}
+
+function toast(msg, isErr) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'toast show ' + (isErr ? 'err' : 'okk');
+  clearTimeout(t._h); t._h = setTimeout(() => t.className = 'toast', isErr ? 5000 : 2000);
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function statusClass(s) {
+  s = String(s || '').toLowerCase();
+  if (!s) return 'gray';
+  if (/втрач|списан|знищ|несправ|зламан|аварі/.test(s)) return 'bad';
+  if (/ремонт|обслуг|перевір|очіку|діагн|резерв|запчаст|обліт/.test(s)) return 'warn';
+  if (/справн|готов|в строю|норм|робоч|на завданні|видан|експлуат/.test(s)) return 'ok';
+  return 'gray';
+}
+
+function renderChips() {
+  const st = DATA.config.status, counts = {};
+  DATA.rows.forEach(r => { const v = (r[st] || '').trim(); if (v) counts[v] = (counts[v] || 0) + 1; });
+  const names = Object.keys(counts).sort();
+  if (FILTER && !counts[FILTER]) FILTER = '';
+  let html = '<button class="chip ' + (FILTER ? 'gray' : 'active') + '" onclick="setFilter(\'\')">Усі ' + DATA.rows.length + '</button>';
+  names.forEach(n => {
+    html += '<button class="chip ' + (FILTER === n ? 'active' : statusClass(n)) + '" data-v="' + esc(n) +
+            '" onclick="setFilter(this.dataset.v)">' + esc(n) + ' ' + counts[n] + '</button>';
+  });
+  document.getElementById('chips').innerHTML = names.length ? html : '';
+}
+
+function setFilter(v) { FILTER = v; renderChips(); renderList(); }
+
+function renderList() {
+  if (!DATA) return;
+  const c = DATA.config, q = document.getElementById('search').value.trim().toLowerCase();
+  const rows = DATA.rows
+    .filter(r => !FILTER || (r[c.status] || '').trim() === FILTER)
+    .filter(r => !q || Object.keys(r).some(k => k.charAt(0) !== '_' && String(r[k]).toLowerCase().indexOf(q) !== -1))
+    .sort((a, b) => String(a[c.key]).localeCompare(String(b[c.key]), 'uk', { numeric: true }));
+  document.getElementById('count').textContent = rows.length + ' з ' + DATA.rows.length;
+  if (!rows.length) {
+    document.getElementById('list').innerHTML = '<div class="empty">' +
+      (DATA.rows.length ? 'Нічого не знайдено' : 'Ще немає жодного борту.<br>Натисніть «Додати борт».') + '</div>';
+    return;
+  }
+  document.getElementById('list').innerHTML = rows.map(r => {
+    const sub = (c.subtitle || []).map(f => r[f]).filter(Boolean).join(' · ');
+    const st = r[c.status] || '';
+    return '<div class="card" data-k="' + esc(r[c.key]) + '" onclick="openForm(this.dataset.k)">' +
+      '<div class="card-top"><span class="card-id">' + esc(r[c.key]) +
+      (r._pending ? '<span class="pend">⏳ не відправлено</span>' : '') + '</span>' +
+      (st ? '<span class="badge ' + statusClass(st) + '">' + esc(st) + '</span>' : '') + '</div>' +
+      (sub ? '<div class="muted">' + esc(sub) + '</div>' : '') + '</div>';
+  }).join('');
+}
+
+function openForm(key) {
+  const c = DATA.config;
+  const rec = key ? DATA.rows.find(r => String(r[c.key]) === String(key)) : null;
+  if (key && !rec) { toast('Борт не знайдено. Оновіть список.', true); return; }
+  EDITING = rec ? { key: rec[c.key], updated: c.hasUpdated ? (rec[c.updated] || '') : null } : null;
+
+  document.getElementById('formTitle').textContent = rec ? 'Борт ' + rec[c.key] : 'Новий борт';
+  document.getElementById('formMeta').textContent = rec && (rec[c.updated] || rec[c.updatedBy])
+    ? 'Оновлено ' + (rec[c.updated] || '') + (rec[c.updatedBy] ? ' · ' + rec[c.updatedBy] : '') : '';
+  if (rec && rec._pending) document.getElementById('formMeta').textContent += ' · ⏳ є невідправлені зміни';
+
+  let html = fieldHtml({ name: c.key }, rec ? rec[c.key] : '', true);
+  DATA.fields.forEach(f => { html += fieldHtml(f, rec ? rec[f.name] : ''); });
+  html += '<button type="submit" class="hidden"></button>';
+  document.getElementById('form').innerHTML = html;
+  formButtons('normal');
+
+  document.getElementById('listView').classList.add('hidden');
+  document.getElementById('formView').classList.remove('hidden');
+  document.getElementById('app').scrollTop = 0;
+  if (!rec) document.getElementById('f0').focus();
+}
+
+let FIELD_N = 0;
+function fieldHtml(f, value, isKey) {
+  const id = 'f' + (isKey ? 0 : ++FIELD_N);
+  if (isKey) FIELD_N = 0;
+  const name = esc(f.name), v = value == null ? '' : String(value);
+  let input;
+  if (f.checkbox) {
+    input = '<label style="display:flex;align-items:center;gap:10px;font-size:16px;color:var(--text)">' +
+      '<input type="checkbox" id="' + id + '" name="' + name + '" style="width:24px;height:24px"' +
+      (isTrue(v) ? ' checked' : '') + '> так</label>';
+  } else if (f.options && f.options.length) {
+    const opts = f.options.indexOf(v) === -1 && v ? [v].concat(f.options) : f.options;
+    input = '<select id="' + id + '" name="' + name + '"><option value="">—</option>' +
+      opts.map(o => '<option' + (o === v ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
+  } else if (/приміт|комент|опис|нотат/i.test(f.name)) {
+    input = '<textarea id="' + id + '" name="' + name + '">' + esc(v) + '</textarea>';
+  } else {
+    const seen = {};
+    DATA.rows.forEach(r => { const x = (r[f.name] || '').trim(); if (x) seen[x] = 1; });
+    const list = isKey ? [] : Object.keys(seen).slice(0, 200);
+    input = '<input id="' + id + '" name="' + name + '" value="' + esc(v) + '" autocomplete="off"' +
+      (isKey ? ' required' : '') + (list.length ? ' list="dl' + id + '"' : '') + '>' +
+      (list.length ? '<datalist id="dl' + id + '">' + list.map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>' : '');
+  }
+  return '<div class="field"><label for="' + id + '">' + name + (isKey ? ' *' : '') + '</label>' + input + '</div>';
+}
+
+function formButtons(mode) {
+  const b = document.getElementById('formButtons'), m = document.getElementById('confirmMsg');
+  if (mode === 'confirm') {
+    m.textContent = 'Видалити борт ' + EDITING.key + ' назавжди?';
+    m.classList.remove('hidden');
+    b.innerHTML = '<button class="btn" onclick="formButtons(\'normal\')">Ні</button>' +
+                  '<button class="btn danger-fill" onclick="doDelete()">Так, видалити</button>';
+    return;
+  }
+  m.classList.add('hidden');
+  b.innerHTML = (EDITING ? '<button class="btn danger" onclick="formButtons(\'confirm\')">Видалити</button>' : '') +
+    '<button class="btn primary" onclick="save()">Зберегти</button>';
+}
+
+function setButtons(disabled) {
+  document.querySelectorAll('#formButtons button').forEach(x => x.disabled = disabled);
+}
+
+function savedMsg(base) {
+  return (navigator.onLine && !OFFLINE) ? base : base + ' на телефоні. Відправиться, коли з\'явиться зв\'язок';
+}
+
+function save(e) {
+  if (e) e.preventDefault();
+  const form = document.getElementById('form');
+  const rec = {};
+  Array.prototype.forEach.call(form.elements, el => {
+    if (el.name) rec[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim();
+  });
+  const key = DATA.config.key, k = rec[key];
+  if (!k) { toast('Вкажіть номер борту', true); document.getElementById('f0').focus(); return; }
+  const dup = DATA.rows.some(r => norm(r[key]) === norm(k) && (!EDITING || norm(r[key]) !== norm(EDITING.key)));
+  if (dup) { toast('Борт ' + k + ' вже є в списку', true); return; }
+  enqueue({ op: 'save', record: rec, originalKey: EDITING ? EDITING.key : '',
+            originalUpdated: EDITING ? EDITING.updated : null, ts: Date.now() });
+  toast(savedMsg(EDITING ? 'Збережено' : 'Борт додано'));
+  showList(); flush();
+}
+
+function doDelete() {
+  if (!EDITING) return;
+  enqueue({ op: 'delete', key: EDITING.key, originalUpdated: EDITING.updated, ts: Date.now() });
+  toast(savedMsg('Борт ' + EDITING.key + ' видалено'));
+  showList(); flush();
+}
+
+function isTrue(v) { return /^(true|так|1|✓|✔)$/i.test(String(v == null ? '' : v).trim()); }
+
+// ===== ЗВІТ =====
+function statusEmoji(s) {
+  s = String(s || '').trim();
+  if (!s) return '';
+  const m = s.match(/^[^\p{L}\p{N}]+/u);       // емодзі на початку назви статусу
+  return m ? m[0].replace(/\s+/g, '') : s + ' ';
+}
+
+function fillTemplate(tpl, vals) {
+  const get = k => { const v = vals[k]; return v == null ? '' : String(v).trim(); };
+  tpl = tpl.replace(/\[([^\]]*)\]/g, (all, inner) => {
+    const keys = (inner.match(/\{([^}]+)\}/g) || []).map(x => x.slice(1, -1));
+    return keys.some(k => !get(k)) ? '' : inner;
+  });
+  return tpl.replace(/\{([^}]+)\}/g, (all, k) => get(k));
+}
+
+function buildReport() {
+  const c = DATA.config, R = c.report;
+  const stField = DATA.fields.find(f => f.name === c.status);
+  const order = (stField && stField.options) || [];
+  const checks = DATA.fields.filter(f => f.checkbox).map(f => f.name);
+  const excl = (R.exclude || []).map(x => x.toLowerCase());
+  const rows = DATA.rows.filter(r => !excl.some(e => e && String(r[c.status] || '').toLowerCase().indexOf(e) !== -1));
+
+  const groups = [], byName = {};
+  rows.forEach(r => {
+    const g = String(r[R.groupBy] || '').trim() || 'Без типу';
+    if (!byName[g]) { byName[g] = []; groups.push(g); }
+    byName[g].push(r);
+  });
+
+  const d = new Date(), pad = n => (n < 10 ? '0' : '') + n;
+  const out = [fillTemplate(R.title, { date: pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() })];
+  const rank = s => { if (!s) return 1e6; const i = order.indexOf(s); return i === -1 ? 1e5 : i; };
+
+  groups.forEach(g => {
+    const list = byName[g];
+    out.push('', fillTemplate(R.groupHeader, { group: g, count: list.length }), '');
+    const buckets = [], bucketOf = {};
+    list.forEach(r => {
+      const s = String(r[c.status] || '').trim();
+      if (!bucketOf[s]) { bucketOf[s] = []; buckets.push(s); }
+      bucketOf[s].push(r);
+    });
+    buckets.sort((a, b) => rank(a) - rank(b));
+    buckets.forEach((s, i) => {
+      if (i) out.push('');
+      bucketOf[s].forEach(r => {
+        const vals = Object.assign({}, r, { emoji: statusEmoji(s) });
+        checks.forEach(k => { vals[k] = isTrue(r[k]) ? k : ''; });
+        out.push(fillTemplate(R.line, vals).replace(/ {2,}/g, ' ').trim());
+      });
+    });
+  });
+  return { text: out.join('\n'), count: rows.length };
+}
+
+function openReport() {
+  if (!DATA) return;
+  const rep = buildReport();
+  document.getElementById('reportText').value = rep.text;
+  document.getElementById('reportCount').textContent = rep.count + ' бортів' + (QUEUE.length ? ' · ⏳' : '');
+  document.getElementById('listView').classList.add('hidden');
+  document.getElementById('reportView').classList.remove('hidden');
+  const t = document.getElementById('reportText');
+  t.style.height = 'auto'; t.style.height = (t.scrollHeight + 4) + 'px';
+  document.getElementById('app').scrollTop = 0;
+}
+
+function copyReport() {
+  const t = document.getElementById('reportText'), text = t.value;
+  const ok = () => toast('Скопійовано — вставте в чат');
+  const fallback = () => {
+    t.focus(); t.select(); t.setSelectionRange(0, text.length);
+    let done = false;
+    try { done = document.execCommand('copy'); } catch (e) {}
+    t.blur();
+    done ? ok() : toast('Не вдалося скопіювати автоматично. Затисніть текст → «Виділити все» → «Копіювати».', true);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback);
+  else fallback();
+}
+
+function showList() {
+  document.getElementById('reportView').classList.add('hidden');
+  document.getElementById('formView').classList.add('hidden');
+  document.getElementById('listView').classList.remove('hidden');
+  renderList();
+}
+
+start();
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+</script>
+</body>
+</html>
