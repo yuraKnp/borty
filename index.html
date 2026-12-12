@@ -41,11 +41,34 @@
          border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; }
   input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
   textarea { min-height: 80px; resize: vertical; }
-  .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 10px; }
-  .filters select { padding: 9px 10px; font-size: 15px; }
-  .filters select.on { border-color: var(--primary); border-width: 2px; padding: 8px 9px; font-weight: 600; }
-  .filters .reset { grid-column: 1 / -1; border: none; background: none; color: var(--muted); font: inherit;
-                    font-size: 14px; text-decoration: underline; padding: 0; text-align: left; cursor: pointer; }
+  .searchrow { display: flex; gap: 8px; }
+  .filter-btn { flex: none; width: 48px; border: 1px solid var(--line); background: var(--card); color: var(--text);
+                border-radius: 10px; position: relative; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .filter-btn.on { border: 2px solid var(--primary); }
+  .fbadge { position: absolute; top: -7px; right: -7px; background: var(--primary); color: var(--on-primary); border-radius: 999px;
+            font-size: 11px; font-weight: 700; min-width: 19px; height: 19px; line-height: 19px; text-align: center; padding: 0 4px; }
+  .active-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .af { border: 1px solid var(--primary); background: var(--card); color: var(--text); border-radius: 999px;
+        padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+  .af.plain { border-color: var(--line); color: var(--muted); }
+  .drawer-back { position: fixed; inset: 0; background: rgba(0,0,0,.4); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 20; }
+  .drawer-back.open { opacity: 1; pointer-events: auto; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(86vw, 380px); background: var(--bg); z-index: 21;
+            transform: translateX(105%); transition: transform .22s ease; display: flex; flex-direction: column;
+            box-shadow: -6px 0 24px rgba(0,0,0,.18); }
+  .drawer.open { transform: none; }
+  .drawer-head { display: flex; align-items: center; padding: calc(10px + env(safe-area-inset-top)) 6px 4px 16px; }
+  .drawer-head h2 { flex: 1; margin: 0; font-size: 19px; font-weight: 600; }
+  .drawer-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
+  .drawer-foot { display: flex; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+  .fgroup { margin-top: 16px; }
+  .fgroup h3 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .opt { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 7px 12px;
+         font: inherit; font-size: 14px; cursor: pointer; text-align: left; }
+  .opt.sel { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  .opt.zero { opacity: .45; }
+  .opt .n { opacity: .65; margin-left: 5px; font-size: 12px; }
   .chips { display: flex; gap: 6px; overflow-x: auto; margin: 10px 0 12px; padding-bottom: 2px; }
   .chip { flex: none; border: none; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 14px; cursor: pointer; }
   .chip.active { background: var(--primary); color: var(--on-primary); }
@@ -96,8 +119,14 @@
     <button class="icon-btn" onclick="showSetup()" aria-label="Налаштування">⚙</button>
   </header>
   <div id="syncBar"></div>
-  <input id="search" type="search" placeholder="Пошук: номер, тип, локація…" oninput="renderList()">
-  <div id="filters" class="filters"></div>
+  <div class="searchrow">
+    <input id="search" type="search" placeholder="Пошук: номер, тип, локація…" oninput="renderList()">
+    <button id="filterBtn" class="filter-btn hidden" onclick="openFilters()" aria-label="Фільтри">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"/></svg>
+      <span id="filterBadge" class="fbadge hidden"></span>
+    </button>
+  </div>
+  <div id="activeFilters" class="active-filters hidden"></div>
   <div id="chips" class="chips"></div>
   <div id="list"><div class="loader">Завантаження…</div></div>
   <div class="bottom"><div class="bottom-inner">
@@ -154,6 +183,17 @@
 </div>
 
 </div>
+
+<!-- БІЧНА ПАНЕЛЬ ФІЛЬТРІВ -->
+<div id="drawerBack" class="drawer-back" onclick="closeFilters()"></div>
+<aside id="drawer" class="drawer" aria-hidden="true" aria-label="Фільтри">
+  <div class="drawer-head"><h2>Фільтри</h2><button class="icon-btn" onclick="closeFilters()" aria-label="Закрити">✕</button></div>
+  <div id="drawerBody" class="drawer-body"></div>
+  <div class="drawer-foot">
+    <button class="btn" onclick="resetFieldFilters()">Скинути</button>
+    <button class="btn primary" id="drawerShow" onclick="closeFilters()">Показати</button>
+  </div>
+</aside>
 <script>
 // SERVER — останні дані з таблиці (зберігаються на телефоні); QUEUE — зміни, ще не відправлені;
 // DATA — те, що бачить користувач (SERVER + QUEUE).
@@ -441,54 +481,78 @@ function statusClass(s) {
   return 'gray';
 }
 
-// ----- фільтри за полями (Локація, Модифікація, …) — список у Code.gs → CONFIG.FILTERS -----
-const SEL = {};                 // поле → вибране значення; '' = усі; EMPTY = «не вказано»
+// ----- фільтри за полями (Тип, Локація, Модифікація…) — список у Code.gs → CONFIG.FILTERS -----
+const SEL = {};                 // поле → вибране значення; немає ключа = усі; EMPTY = «не вказано»
 const EMPTY = '\u0000empty';
 
 function filterFields() {
-  const names = (DATA.config.filters || []);
-  return names.filter(n => DATA.fields.some(f => f.name === n));
+  return (DATA.config.filters || []).filter(n => DATA.fields.some(f => f.name === n));
 }
-
-/** Борти з урахуванням фільтрів за полями (без фільтра статусу й пошуку). */
-function baseRows() {
-  return DATA.rows.filter(r => Object.keys(SEL).every(f => {
-    const want = SEL[f], v = String(r[f] == null ? '' : r[f]).trim();
-    return !want || (want === EMPTY ? !v : v === want);
-  }));
-}
+function fval(r, f) { return String(r[f] == null ? '' : r[f]).trim(); }
+function matches(r, f) { const w = SEL[f], v = fval(r, f); return !w || (w === EMPTY ? !v : v === w); }
+/** Борти з урахуванням фільтрів за полями (skip — поле, яке не враховувати). */
+function baseRows(skip) { return DATA.rows.filter(r => Object.keys(SEL).every(f => f === skip || matches(r, f))); }
+function statusOk(r) { return !FILTER || (r[DATA.config.status] || '').trim() === FILTER; }
+function selLabel(v) { return v === EMPTY ? 'не вказано' : v; }
 
 function renderFilters() {
-  const box = document.getElementById('filters');
   const fields = filterFields();
   Object.keys(SEL).forEach(f => { if (fields.indexOf(f) === -1) delete SEL[f]; });
-  if (!fields.length) { box.innerHTML = ''; return; }
-  let html = '';
-  fields.forEach(f => {
-    const def = DATA.fields.find(x => x.name === f);
-    const seen = {}; let hasEmpty = false;
-    DATA.rows.forEach(r => { const v = String(r[f] == null ? '' : r[f]).trim(); if (v) seen[v] = 1; else hasEmpty = true; });
-    let values = (def.options || []).filter(o => seen[o]);
-    Object.keys(seen).sort((a, b) => a.localeCompare(b, 'uk', { numeric: true }))
+  const active = Object.keys(SEL);
+
+  const btn = document.getElementById('filterBtn'), badge = document.getElementById('filterBadge');
+  btn.classList.toggle('hidden', !fields.length);
+  btn.classList.toggle('on', active.length > 0);
+  badge.textContent = active.length; badge.classList.toggle('hidden', !active.length);
+
+  const af = document.getElementById('activeFilters');
+  af.innerHTML = active.map(f => '<button class="af" data-f="' + esc(f) + '" onclick="setSel(this.dataset.f, \'\')">' +
+      esc(f) + ': ' + esc(selLabel(SEL[f])) + ' ✕</button>').join('') +
+    (active.length > 1 ? '<button class="af plain" onclick="resetFieldFilters()">Скинути всі</button>' : '');
+  af.classList.toggle('hidden', !active.length);
+
+  document.getElementById('drawerBody').innerHTML = fields.map(f => {
+    const def = DATA.fields.find(x => x.name === f), seen = {}, counts = {};
+    let hasEmpty = false, emptyN = 0;
+    DATA.rows.forEach(r => { const v = fval(r, f); if (v) seen[v] = 1; else hasEmpty = true; });
+    baseRows(f).forEach(r => { const v = fval(r, f); if (v) counts[v] = (counts[v] || 0) + 1; else emptyN++; });
+    const values = (def.options || []).filter(o => seen[o]);
+    Object.keys(seen).sort((x, y) => x.localeCompare(y, 'uk', { numeric: true }))
       .forEach(v => { if (values.indexOf(v) === -1) values.push(v); });
     const cur = SEL[f] || '';
     if (cur && cur !== EMPTY && values.indexOf(cur) === -1) values.unshift(cur);
-    html += '<select class="' + (cur ? 'on' : '') + '" data-f="' + esc(f) + '" onchange="setSel(this.dataset.f, this.value)" aria-label="' + esc(f) + '">' +
-      '<option value="">' + esc(f) + ': усі</option>' +
-      values.map(v => '<option value="' + esc(v) + '"' + (cur === v ? ' selected' : '') + '>' + esc(f) + ': ' + esc(v) + '</option>').join('') +
-      (hasEmpty || cur === EMPTY ? '<option value="' + EMPTY + '"' + (cur === EMPTY ? ' selected' : '') + '>' + esc(f) + ': не вказано</option>' : '') +
-      '</select>';
-  });
-  if (Object.keys(SEL).some(f => SEL[f]) || FILTER) html += '<button class="reset" onclick="resetFilters()">Скинути всі фільтри</button>';
-  box.innerHTML = html;
+    const opt = (v, text, n) => '<button class="opt' + (cur === v ? ' sel' : '') + (n === 0 && cur !== v ? ' zero' : '') +
+      '" data-f="' + esc(f) + '" data-v="' + esc(v) + '" onclick="setSel(this.dataset.f, this.dataset.v)">' + esc(text) +
+      (n == null ? '' : '<span class="n">' + n + '</span>') + '</button>';
+    return '<div class="fgroup"><h3>' + esc(f) + '</h3><div class="opts">' +
+      opt('', 'Усі', null) +
+      values.map(v => opt(v, v, counts[v] || 0)).join('') +
+      (hasEmpty || cur === EMPTY ? opt(EMPTY, 'не вказано', emptyN) : '') +
+      '</div></div>';
+  }).join('');
+  document.getElementById('drawerShow').textContent = 'Показати ' + baseRows().filter(statusOk).length;
 }
 
 function setSel(f, v) { if (v) SEL[f] = v; else delete SEL[f]; renderFilters(); renderChips(); renderList(); }
-function resetFilters() {
-  Object.keys(SEL).forEach(f => delete SEL[f]); FILTER = '';
-  document.getElementById('search').value = '';
-  renderFilters(); renderChips(); renderList();
+function resetFieldFilters() { Object.keys(SEL).forEach(f => delete SEL[f]); renderFilters(); renderChips(); renderList(); }
+
+function openFilters() {
+  renderFilters();
+  document.getElementById('drawer').classList.add('open');
+  document.getElementById('drawerBack').classList.add('open');
+  document.getElementById('drawer').setAttribute('aria-hidden', 'false');
+  try { history.pushState({ drawer: 1 }, ''); } catch (e) {}   // кнопка «Назад» на Android закриває панель
 }
+function closeFilters(fromHistory) {
+  const d = document.getElementById('drawer');
+  if (!d.classList.contains('open')) return;
+  d.classList.remove('open');
+  document.getElementById('drawerBack').classList.remove('open');
+  d.setAttribute('aria-hidden', 'true');
+  if (!fromHistory && history.state && history.state.drawer) { try { history.back(); } catch (e) {} }
+}
+window.addEventListener('popstate', () => closeFilters(true));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeFilters(); });
 
 function renderChips() {
   const st = DATA.config.status, counts = {}, base = baseRows();
@@ -503,13 +567,13 @@ function renderChips() {
   document.getElementById('chips').innerHTML = names.length ? html : '';
 }
 
-function setFilter(v) { FILTER = v; renderFilters(); renderChips(); renderList(); }
+function setFilter(v) { FILTER = v; renderChips(); renderList(); renderFilters(); }
 
 function renderList() {
   if (!DATA) return;
   const c = DATA.config, q = document.getElementById('search').value.trim().toLowerCase();
   const rows = baseRows()
-    .filter(r => !FILTER || (r[c.status] || '').trim() === FILTER)
+    .filter(statusOk)
     .filter(r => !q || Object.keys(r).some(k => k.charAt(0) !== '_' && String(r[k]).toLowerCase().indexOf(q) !== -1))
     .sort((a, b) => String(a[c.key]).localeCompare(String(b[c.key]), 'uk', { numeric: true }));
   document.getElementById('count').textContent = rows.length + ' з ' + DATA.rows.length;
