@@ -104,6 +104,19 @@
   .sync button { border: none; border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px;
                  font-weight: 600; cursor: pointer; background: rgba(0,0,0,.08); color: inherit; }
   .pend { font-size: 12px; color: var(--warn); margin-left: 6px; }
+  .card.selecting { display: flex; gap: 12px; align-items: center; }
+  .card-main { flex: 1; min-width: 0; }
+  .tick { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--line); flex: none; display: flex;
+          align-items: center; justify-content: center; font-size: 15px; font-weight: 700; }
+  .card.selected { border-color: var(--primary); }
+  .card.selected .tick { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+  .ghead { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted);
+           margin: 16px 4px 6px; }
+  .seltop { display: flex; justify-content: space-between; align-items: center; font-size: 14px; margin: 0 2px 8px; }
+  .linkbtn { border: none; background: none; color: var(--text); font: inherit; font-size: 14px; text-decoration: underline;
+             cursor: pointer; padding: 4px 0; }
+  .bottom-inner .btn { padding: 13px 8px; }
+  select:disabled, input:disabled, textarea:disabled { opacity: 1; color: var(--text); background: var(--bg); }
 </style>
 </head>
 <body>
@@ -128,11 +141,9 @@
   </div>
   <div id="activeFilters" class="active-filters hidden"></div>
   <div id="chips" class="chips"></div>
+  <div id="selTop" class="seltop hidden"></div>
   <div id="list"><div class="loader">Завантаження…</div></div>
-  <div class="bottom"><div class="bottom-inner">
-    <button class="btn" onclick="openReport()">📋 Звіт</button>
-    <button class="btn primary" onclick="openForm(null)">＋ Додати борт</button>
-  </div></div>
+  <div class="bottom"><div class="bottom-inner" id="listBar"></div></div>
 </div>
 
 <!-- ВХІД / НАЛАШТУВАННЯ -->
@@ -182,12 +193,26 @@
   </div>
 </div>
 
+<!-- МАСОВІ ДІЇ -->
+<div id="bulkView" class="wrap hidden">
+  <header>
+    <button class="icon-btn" onclick="showList()" aria-label="Назад">←</button>
+    <h1 id="bulkTitle"></h1>
+  </header>
+  <div id="bulkMeta" class="meta"></div>
+  <form id="bulkForm" onsubmit="event.preventDefault(); applyBulk()"></form>
+  <div class="bottom">
+    <div id="bulkConfirm" class="hidden" style="max-width:560px;margin:0 auto 10px;text-align:center;color:var(--bad);font-weight:600"></div>
+    <div class="bottom-inner" id="bulkButtons"></div>
+  </div>
+</div>
+
 </div>
 
 <!-- БІЧНА ПАНЕЛЬ ФІЛЬТРІВ -->
 <div id="drawerBack" class="drawer-back" onclick="closeFilters()"></div>
 <aside id="drawer" class="drawer" aria-hidden="true" aria-label="Фільтри">
-  <div class="drawer-head"><h2>Фільтри</h2><button class="icon-btn" onclick="closeFilters()" aria-label="Закрити">✕</button></div>
+  <div class="drawer-head"><h2>Фільтри і вигляд</h2><button class="icon-btn" onclick="closeFilters()" aria-label="Закрити">✕</button></div>
   <div id="drawerBody" class="drawer-body"></div>
   <div class="drawer-foot">
     <button class="btn" onclick="resetFieldFilters()">Скинути</button>
@@ -241,6 +266,7 @@ async function api(payload, auth) {
 // ----- запуск і завантаження -----
 function start() {
   if (!AUTH) { showSetup(); return; }
+  renderListBar();
   const cached = lsGet(LS_D);
   if (cached) setServer(cached, true);
   else document.getElementById('list').innerHTML = '<div class="loader">Завантаження…</div>';
@@ -253,7 +279,7 @@ async function refresh() {
   try {
     const j = await api({ action: 'getData' });
     OFFLINE = false; LAST_ERROR = '';
-    setServer(j.data);
+    setServer(j.data); applyMe(j.me);
   } catch (e) { handleError(e); }
 }
 const load = refresh;
@@ -295,12 +321,20 @@ function applyOp(rows, op) {
   }
   if (op.originalKey) {
     const r = rows.find(r => norm(r[key]) === norm(op.originalKey));
-    if (r) Object.assign(r, op.record, { _pending: true });
+    if (r) { markStatus(r, op.record, false); Object.assign(r, op.record, { _pending: true }); }
   } else {
     const r = { _pending: true };
     SERVER.fields.forEach(f => { r[f.name] = ''; });
+    markStatus(r, op.record, true);
     rows.push(Object.assign(r, op.record));
   }
+}
+
+/** Поки зміна статусу не відправлена — показуємо «сьогодні» в лічильнику днів. */
+function markStatus(r, rec, isNew) {
+  const c = SERVER.config;
+  if (!c.hasStatusChanged || !Object.prototype.hasOwnProperty.call(rec, c.status)) return;
+  if (isNew || String(rec[c.status]).trim() !== String(r[c.status] || '').trim()) r[c.statusChanged] = nowStamp();
 }
 
 // ----- черга змін -----
@@ -348,13 +382,13 @@ async function flush() {
     j.results.forEach(r => {
       const op = batch.find(o => o.id === r.id);
       if (r.ok) { finished[r.id] = true; rebase(op, j.data); }
-      else if (r.kind === 'conflict') { finished[r.id] = true; conflicts++; FAILED.push({ text: describe(op), error: r.error }); }
+      else if (r.kind !== 'retry') { finished[r.id] = true; conflicts++; FAILED.push({ text: describe(op), error: r.error }); }
       else LAST_ERROR = r.error;
     });
     QUEUE = QUEUE.filter(o => !finished[o.id]);
     SYNCING = false; INFLIGHT = [];
     persist();
-    setServer(j.data);
+    setServer(j.data); applyMe(j.me);
     if (conflicts) toast('Не застосовано змін: ' + conflicts + '. Деталі — вгорі списку.', true);
     else if (!QUEUE.length && batch.some(o => Date.now() - (o.ts || 0) > 5000)) toast('Усі зміни відправлено в таблицю');
     if (QUEUE.some(o => batch.every(b => b.id !== o.id))) flush();   // зміни, внесені під час відправки
@@ -416,7 +450,7 @@ function showSetup() {
   document.getElementById('setupCode').value = '';
   document.getElementById('logoutBox').classList.toggle('hidden', !AUTH);
   document.getElementById('loginBox').classList.toggle('hidden', !!AUTH);
-  if (AUTH) document.getElementById('who').textContent = AUTH.user || '';
+  if (AUTH) document.getElementById('who').textContent = (AUTH.user || '') + ' · ' + ROLE_LABEL[role()];
   const m = /[#&]api=([^&]+)/.exec(location.hash);   // посилання виду …/#api=<адреса> заповнює адресу саме
   if (!AUTH && m) document.getElementById('setupUrl').value = decodeURIComponent(m[1]);
   document.getElementById('setupErr').textContent = '';
@@ -432,7 +466,7 @@ async function doLogin() {
   btn.disabled = true; errBox.textContent = 'Перевіряю…';
   try {
     const j = await api({ action: 'ping' }, { url: url, code: code });
-    AUTH = { url: url, code: code, user: j.user };
+    AUTH = { url: url, code: code, user: j.user, role: j.role };
     lsSet(LS_A, AUTH);
     errBox.textContent = '';
     document.getElementById('setupView').classList.add('hidden');
@@ -501,7 +535,7 @@ function renderFilters() {
   const active = Object.keys(SEL);
 
   const btn = document.getElementById('filterBtn'), badge = document.getElementById('filterBadge');
-  btn.classList.toggle('hidden', !fields.length);
+  btn.classList.remove('hidden');
   btn.classList.toggle('on', active.length > 0);
   badge.textContent = active.length; badge.classList.toggle('hidden', !active.length);
 
@@ -511,7 +545,7 @@ function renderFilters() {
     (active.length > 1 ? '<button class="af plain" onclick="resetFieldFilters()">Скинути всі</button>' : '');
   af.classList.toggle('hidden', !active.length);
 
-  document.getElementById('drawerBody').innerHTML = fields.map(f => {
+  document.getElementById('drawerBody').innerHTML = viewHtml() + fields.map(f => {
     const def = DATA.fields.find(x => x.name === f), seen = {}, counts = {};
     let hasEmpty = false, emptyN = 0;
     DATA.rows.forEach(r => { const v = fval(r, f); if (v) seen[v] = 1; else hasEmpty = true; });
@@ -569,78 +603,297 @@ function renderChips() {
 
 function setFilter(v) { FILTER = v; renderChips(); renderList(); renderFilters(); }
 
-function renderList() {
-  if (!DATA) return;
-  const c = DATA.config, q = document.getElementById('search').value.trim().toLowerCase();
-  const rows = baseRows()
-    .filter(statusOk)
-    .filter(r => !q || Object.keys(r).some(k => k.charAt(0) !== '_' && String(r[k]).toLowerCase().indexOf(q) !== -1))
-    .sort((a, b) => String(a[c.key]).localeCompare(String(b[c.key]), 'uk', { numeric: true }));
-  document.getElementById('count').textContent = rows.length + ' з ' + DATA.rows.length;
-  if (!rows.length) {
-    document.getElementById('list').innerHTML = '<div class="empty">' +
-      (DATA.rows.length ? 'Нічого не знайдено' : 'Ще немає жодного борту.<br>Натисніть «Додати борт».') + '</div>';
-    return;
-  }
-  document.getElementById('list').innerHTML = rows.map(r => {
-    const sub = (c.subtitle || []).map(f => r[f]).filter(Boolean).join(' · ');
-    const st = r[c.status] || '';
-    return '<div class="card" data-k="' + esc(r[c.key]) + '" onclick="openForm(this.dataset.k)">' +
-      '<div class="card-top"><span class="card-id">' + esc(r[c.key]) +
-      (r._pending ? '<span class="pend">⏳ не відправлено</span>' : '') + '</span>' +
-      (st ? '<span class="badge ' + statusClass(st) + '">' + esc(st) + '</span>' : '') + '</div>' +
-      (sub ? '<div class="muted">' + esc(sub) + '</div>' : '') + '</div>';
-  }).join('');
+// ----- права -----
+const ROLE_LABEL = { view: 'перегляд', edit: 'редагування', admin: 'адмін' };
+function role() { return (AUTH && AUTH.role) || 'edit'; }
+function canEdit() { return role() !== 'view'; }
+function isAdmin() { return role() === 'admin'; }
+function applyMe(me) {
+  if (!me || !AUTH || (AUTH.role === me.role && AUTH.user === me.user)) return;
+  const was = AUTH.role;
+  AUTH.role = me.role; AUTH.user = me.user; lsSet(LS_A, AUTH);
+  if (was && was !== me.role) toast('Ваші права змінено: ' + ROLE_LABEL[me.role]);
+  if (!canEdit() && SELECTING) exitSelect(); else renderListBar();
 }
 
-function openForm(key) {
+// ----- дні в статусі -----
+function parseStamp(s) {
+  const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:[ ,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(String(s || '').trim());
+  return m ? new Date(+m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)) : null;
+}
+function nowStamp() {
+  const d = new Date(), p = n => (n < 10 ? '0' : '') + n;
+  return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+function daysIn(r) {
+  const c = DATA.config;
+  if (!c.hasStatusChanged || !String(r[c.status] || '').trim()) return null;
+  const d = parseStamp(r[c.statusChanged]);
+  if (!d) return null;
+  const a = new Date(); a.setHours(0, 0, 0, 0); d.setHours(0, 0, 0, 0);
+  return Math.max(0, Math.round((a - d) / 86400000));
+}
+function daysLabel(n) { return n === 0 ? 'сьогодні' : n + ' дн'; }
+
+// ----- сортування і групування (запам'ятовуються на телефоні) -----
+const VIEW = Object.assign({ sort: 'key', group: '' }, lsGet('borty_view_v1') || {});
+function setView(k, v) { VIEW[k] = v; lsSet('borty_view_v1', VIEW); renderFilters(); renderList(); }
+function hasField(n) { return DATA.fields.some(f => f.name === n); }
+function viewOptions() {
+  const c = DATA.config, type = c.report.groupBy;
+  const sorts = [['key', 'Номер']];
+  if (hasField(type)) sorts.push(['type', type]);
+  sorts.push(['status', 'Статус']);
+  if (c.hasStatusChanged) sorts.push(['days', 'Днів у статусі']);
+  if (c.hasUpdated) sorts.push(['updated', 'Останні зміни']);
+  const groups = [['', 'Без груп']], seen = {};
+  [type, c.status, 'Локація'].concat(c.filters || []).forEach(n => {
+    if (n && !seen[n] && hasField(n)) { seen[n] = 1; groups.push([n, n]); }
+  });
+  return { sorts: sorts, groups: groups };
+}
+function viewHtml() {
+  const o = viewOptions();
+  if (!o.sorts.some(x => x[0] === VIEW.sort)) VIEW.sort = 'key';
+  if (!o.groups.some(x => x[0] === VIEW.group)) VIEW.group = '';
+  const chip = (k, v, t) => '<button class="opt' + (VIEW[k] === v ? ' sel' : '') + '" data-k="' + k + '" data-v="' + esc(v) +
+    '" onclick="setView(this.dataset.k, this.dataset.v)">' + esc(t) + '</button>';
+  return '<div class="fgroup"><h3>Сортування</h3><div class="opts">' + o.sorts.map(x => chip('sort', x[0], x[1])).join('') + '</div></div>' +
+    '<div class="fgroup"><h3>Групування</h3><div class="opts">' + o.groups.map(x => chip('group', x[0], x[1])).join('') + '</div></div>' +
+    '<div style="border-top:1px solid var(--line);margin:18px 0 2px"></div>';
+}
+function statusRank(s) {
+  const f = DATA.fields.find(x => x.name === DATA.config.status), o = (f && f.options) || [];
+  if (!s) return 1e6;
+  const i = o.indexOf(s);
+  return i === -1 ? 1e5 : i;
+}
+function cmpKey(a, b) { const k = DATA.config.key; return String(a[k]).localeCompare(String(b[k]), 'uk', { numeric: true }); }
+function sorter() {
+  const c = DATA.config, tm = v => { const d = parseStamp(v); return d ? d.getTime() : 0; };
+  switch (VIEW.sort) {
+    case 'type': return (a, b) => fval(a, c.report.groupBy).localeCompare(fval(b, c.report.groupBy), 'uk', { numeric: true }) || cmpKey(a, b);
+    case 'status': return (a, b) => statusRank(fval(a, c.status)) - statusRank(fval(b, c.status)) || cmpKey(a, b);
+    case 'days': return (a, b) => ((daysIn(b) == null ? -1 : daysIn(b)) - (daysIn(a) == null ? -1 : daysIn(a))) || cmpKey(a, b);
+    case 'updated': return (a, b) => (tm(b[c.updated]) - tm(a[c.updated])) || cmpKey(a, b);
+    default: return cmpKey;
+  }
+}
+
+function visibleRows() {
+  const q = document.getElementById('search').value.trim().toLowerCase();
+  return baseRows()
+    .filter(statusOk)
+    .filter(r => !q || Object.keys(r).some(k => k.charAt(0) !== '_' && String(r[k]).toLowerCase().indexOf(q) !== -1))
+    .sort(sorter());
+}
+
+function cardHtml(r) {
+  const c = DATA.config, k = r[c.key], sel = SELECTING && SELECTED.has(norm(k));
+  const sub = (c.subtitle || []).map(f => r[f]).filter(Boolean).join(' · ');
+  const st = r[c.status] || '', d = daysIn(r);
+  return '<div class="card' + (SELECTING ? ' selecting' : '') + (sel ? ' selected' : '') + '" data-k="' + esc(k) +
+    '" onclick="cardClick(this.dataset.k)">' +
+    (SELECTING ? '<span class="tick">' + (sel ? '✓' : '') + '</span>' : '') +
+    '<div class="card-main"><div class="card-top"><span class="card-id">' + esc(k) +
+    (r._pending ? '<span class="pend">⏳ не відправлено</span>' : '') + '</span>' +
+    (st ? '<span class="badge ' + statusClass(st) + '">' + esc(st) + (d != null ? ' · ' + daysLabel(d) : '') + '</span>' : '') +
+    '</div>' + (sub ? '<div class="muted">' + esc(sub) + '</div>' : '') + '</div></div>';
+}
+
+function renderList() {
+  if (!DATA) return;
+  const rows = visibleRows(), list = document.getElementById('list');
+  document.getElementById('count').textContent = rows.length + ' з ' + DATA.rows.length;
+  renderSelTop(rows);
+  if (!rows.length) {
+    list.innerHTML = '<div class="empty">' +
+      (DATA.rows.length ? 'Нічого не знайдено' : 'Ще немає жодного борту.' + (canEdit() ? '<br>Натисніть «Додати».' : '')) + '</div>';
+    return;
+  }
+  const g = VIEW.group;
+  if (!g) { list.innerHTML = rows.map(cardHtml).join(''); return; }
+  const buckets = {}, order = [];
+  rows.forEach(r => { const v = fval(r, g); if (!buckets[v]) { buckets[v] = []; order.push(v); } buckets[v].push(r); });
+  order.sort((a, b) => {
+    if (!a) return 1; if (!b) return -1;
+    return g === DATA.config.status ? statusRank(a) - statusRank(b) : a.localeCompare(b, 'uk', { numeric: true });
+  });
+  list.innerHTML = order.map(v => '<div class="ghead"><span>' + esc(v || 'не вказано') + '</span><span>' + buckets[v].length + '</span></div>' +
+    buckets[v].map(cardHtml).join('')).join('');
+}
+
+// ----- вибір кількох бортів -----
+let SELECTING = false;
+const SELECTED = new Set();
+function startSelect() { SELECTING = true; SELECTED.clear(); renderList(); renderListBar(); }
+function exitSelect() { SELECTING = false; SELECTED.clear(); renderList(); renderListBar(); }
+function cardClick(k) {
+  if (!SELECTING) { openForm(k); return; }
+  const n = norm(k);
+  if (SELECTED.has(n)) SELECTED.delete(n); else SELECTED.add(n);
+  renderList(); renderListBar();
+}
+function toggleAllVisible() {
+  const vis = visibleRows().map(r => norm(r[DATA.config.key]));
+  const all = vis.length && vis.every(k => SELECTED.has(k));
+  vis.forEach(k => { if (all) SELECTED.delete(k); else SELECTED.add(k); });
+  renderList(); renderListBar();
+}
+function renderSelTop(rows) {
+  const el = document.getElementById('selTop');
+  el.classList.toggle('hidden', !SELECTING);
+  if (!SELECTING) return;
+  const all = rows.length && rows.every(r => SELECTED.has(norm(r[DATA.config.key])));
+  el.innerHTML = '<span>Вибрано: <b>' + SELECTED.size + '</b></span>' +
+    (rows.length ? '<button class="linkbtn" onclick="toggleAllVisible()">' + (all ? 'Зняти вибір з показаних' : 'Вибрати всі показані (' + rows.length + ')') + '</button>' : '');
+}
+function renderListBar() {
+  const bar = document.getElementById('listBar');
+  if (SELECTING) {
+    bar.innerHTML = '<button class="btn" onclick="exitSelect()">Скасувати</button>' +
+      '<button class="btn primary" onclick="openBulk()">Дії з вибраними (' + SELECTED.size + ')</button>';
+    return;
+  }
+  bar.innerHTML = '<button class="btn" onclick="openReport()">📋 Звіт</button>' +
+    (canEdit() ? '<button class="btn" onclick="startSelect()">☑ Вибрати</button>' +
+                 '<button class="btn primary" onclick="openForm(null)">＋ Додати</button>' : '');
+}
+
+// ----- масові дії -----
+const CLEAR = '\u0000clear';
+function selectedRows() {
+  const k = DATA.config.key;
+  return DATA.rows.filter(r => SELECTED.has(norm(r[k])));
+}
+function openBulk() {
+  const rows = selectedRows(), k = DATA.config.key;
+  if (!rows.length) { toast('Спершу виберіть борти', true); return; }
+  const names = rows.map(r => r[k]);
+  document.getElementById('bulkTitle').textContent = 'Змінити ' + rows.length + ' ' + plural(rows.length, 'борт', 'борти', 'бортів');
+  document.getElementById('bulkMeta').textContent = names.slice(0, 8).join(', ') + (names.length > 8 ? ' і ще ' + (names.length - 8) : '') +
+    '. Заповніть лише те, що треба змінити — решта полів не зміниться.';
+  document.getElementById('bulkForm').innerHTML = DATA.fields.map((f, i) => {
+    const id = 'b' + i, name = esc(f.name);
+    let input;
+    if (f.checkbox) {
+      input = '<select id="' + id + '" name="' + name + '" data-type="check"><option value="">не змінювати</option>' +
+        '<option value="true">так</option><option value="false">ні</option></select>';
+    } else if (f.options && f.options.length) {
+      input = '<select id="' + id + '" name="' + name + '" data-type="list"><option value="">не змінювати</option>' +
+        f.options.map(o => '<option>' + esc(o) + '</option>').join('') + '<option value="' + CLEAR + '">(очистити)</option></select>';
+    } else {
+      input = '<input id="' + id + '" name="' + name + '" data-type="text" placeholder="не змінювати" autocomplete="off">';
+    }
+    return '<div class="field"><label for="' + id + '">' + name + '</label>' + input + '</div>';
+  }).join('') + '<button type="submit" class="hidden"></button>';
+  bulkButtons('normal');
+  ['listView', 'formView', 'reportView'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  document.getElementById('bulkView').classList.remove('hidden');
+  document.getElementById('app').scrollTop = 0;
+}
+function plural(n, one, few, many) {
+  const a = n % 10, b = n % 100;
+  return a === 1 && b !== 11 ? one : (a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many);
+}
+function bulkButtons(mode) {
+  const b = document.getElementById('bulkButtons'), m = document.getElementById('bulkConfirm'), n = selectedRows().length;
+  if (mode === 'confirm') {
+    m.textContent = 'Видалити ' + n + ' ' + plural(n, 'борт', 'борти', 'бортів') + ' назавжди?';
+    m.classList.remove('hidden');
+    b.innerHTML = '<button class="btn" onclick="bulkButtons(\'normal\')">Ні</button>' +
+                  '<button class="btn danger-fill" onclick="bulkDelete()">Так, видалити</button>';
+    return;
+  }
+  m.classList.add('hidden');
+  b.innerHTML = (isAdmin() ? '<button class="btn danger" onclick="bulkButtons(\'confirm\')">Видалити</button>' : '') +
+    '<button class="btn primary" onclick="applyBulk()">Застосувати</button>';
+}
+function applyBulk() {
+  const changes = {};
+  Array.prototype.forEach.call(document.getElementById('bulkForm').elements, el => {
+    if (!el.name) return;
+    const t = el.dataset.type, v = el.value;
+    if (t === 'check') { if (v) changes[el.name] = v === 'true'; }
+    else if (t === 'list') { if (v === CLEAR) changes[el.name] = ''; else if (v) changes[el.name] = v; }
+    else if (v.trim()) changes[el.name] = v.trim();
+  });
+  if (!Object.keys(changes).length) { toast('Виберіть, що змінити', true); return; }
+  const rows = selectedRows(), k = DATA.config.key, ts = Date.now();
+  rows.forEach(r => enqueue({ op: 'save', record: Object.assign({ [k]: r[k] }, changes), originalKey: r[k], ts: ts }));
+  toast(savedMsg('Змінено ' + rows.length + ' ' + plural(rows.length, 'борт', 'борти', 'бортів')));
+  exitSelect(); showList(); flush();
+}
+function bulkDelete() {
+  if (!isAdmin()) return;
+  const rows = selectedRows(), k = DATA.config.key, ts = Date.now();
+  rows.forEach(r => enqueue({ op: 'delete', key: r[k], ts: ts }));
+  toast(savedMsg('Видалено ' + rows.length + ' ' + plural(rows.length, 'борт', 'борти', 'бортів')));
+  exitSelect(); showList(); flush();
+}
+
+function openForm(key, prefill) {
   const c = DATA.config;
   const rec = key ? DATA.rows.find(r => String(r[c.key]) === String(key)) : null;
   if (key && !rec) { toast('Борт не знайдено. Оновіть список.', true); return; }
-  EDITING = rec ? { key: rec[c.key], updated: c.hasUpdated ? (rec[c.updated] || '') : null } : null;
+  if (!rec && !canEdit()) return;
+  const ro = !canEdit();
+  EDITING = rec ? { key: rec[c.key], orig: Object.assign({}, rec) } : null;
+  const src = rec || prefill || null;
 
   document.getElementById('formTitle').textContent = rec ? 'Борт ' + rec[c.key] : 'Новий борт';
-  document.getElementById('formMeta').textContent = rec && (rec[c.updated] || rec[c.updatedBy])
-    ? 'Оновлено ' + (rec[c.updated] || '') + (rec[c.updatedBy] ? ' · ' + rec[c.updatedBy] : '') : '';
-  if (rec && rec._pending) document.getElementById('formMeta').textContent += ' · ⏳ є невідправлені зміни';
+  const meta = [];
+  if (rec && (rec[c.updated] || rec[c.updatedBy])) meta.push('Оновлено ' + (rec[c.updated] || '') + (rec[c.updatedBy] ? ' · ' + rec[c.updatedBy] : ''));
+  if (rec) { const d = daysIn(rec); if (d != null) meta.push('У статусі «' + rec[c.status] + '» ' + (d === 0 ? 'з сьогодні' : d + ' дн (з ' + String(rec[c.statusChanged]).slice(0, 10) + ')')); }
+  if (rec && rec._pending) meta.push('⏳ є невідправлені зміни');
+  if (prefill) meta.push('Створюється на основі борту ' + prefill[c.key] + ' — вкажіть новий номер');
+  if (ro) meta.push('Лише перегляд');
+  document.getElementById('formMeta').innerHTML = meta.map(esc).join('<br>');
 
-  let html = fieldHtml({ name: c.key }, rec ? rec[c.key] : '', true);
-  DATA.fields.forEach(f => { html += fieldHtml(f, rec ? rec[f.name] : ''); });
+  let html = fieldHtml({ name: c.key }, rec ? rec[c.key] : '', true, ro);
+  DATA.fields.forEach(f => { html += fieldHtml(f, src ? src[f.name] : '', false, ro); });
+  if (rec && !ro) html += '<button type="button" class="btn" style="width:100%;margin:4px 0 8px" onclick="createSimilar()">⧉ Створити схожий</button>';
   html += '<button type="submit" class="hidden"></button>';
   document.getElementById('form').innerHTML = html;
   formButtons('normal');
 
-  document.getElementById('listView').classList.add('hidden');
+  ['listView', 'bulkView', 'reportView'].forEach(id => document.getElementById(id).classList.add('hidden'));
   document.getElementById('formView').classList.remove('hidden');
   document.getElementById('app').scrollTop = 0;
   if (!rec) document.getElementById('f0').focus();
 }
 
+/** Нова картка з тими самими полями, що й у відкритого борту (крім номера). */
+function createSimilar() {
+  if (!EDITING) return;
+  openForm(null, Object.assign({}, EDITING.orig));
+}
+
 let FIELD_N = 0;
-function fieldHtml(f, value, isKey) {
+function fieldHtml(f, value, isKey, ro) {
   const id = 'f' + (isKey ? 0 : ++FIELD_N);
   if (isKey) FIELD_N = 0;
-  const name = esc(f.name), v = value == null ? '' : String(value);
+  const name = esc(f.name), v = value == null ? '' : String(value), dis = ro ? ' disabled' : '';
   let input;
   if (f.checkbox) {
     input = '<label style="display:flex;align-items:center;gap:10px;font-size:16px;color:var(--text)">' +
       '<input type="checkbox" id="' + id + '" name="' + name + '" style="width:24px;height:24px"' +
-      (isTrue(v) ? ' checked' : '') + '> так</label>';
+      (isTrue(v) ? ' checked' : '') + dis + '> так</label>';
   } else if (f.options && f.options.length) {
     const opts = f.options.indexOf(v) === -1 && v ? [v].concat(f.options) : f.options;
-    input = '<select id="' + id + '" name="' + name + '"><option value="">—</option>' +
+    input = '<select id="' + id + '" name="' + name + '"' + dis + '><option value="">—</option>' +
       opts.map(o => '<option' + (o === v ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
   } else if (/приміт|комент|опис|нотат/i.test(f.name)) {
-    input = '<textarea id="' + id + '" name="' + name + '">' + esc(v) + '</textarea>';
+    input = '<textarea id="' + id + '" name="' + name + '"' + dis + '>' + esc(v) + '</textarea>';
   } else {
     const seen = {};
     DATA.rows.forEach(r => { const x = (r[f.name] || '').trim(); if (x) seen[x] = 1; });
-    const list = isKey ? [] : Object.keys(seen).slice(0, 200);
-    input = '<input id="' + id + '" name="' + name + '" value="' + esc(v) + '" autocomplete="off"' +
+    const list = isKey || ro ? [] : Object.keys(seen).slice(0, 200);
+    input = '<input id="' + id + '" name="' + name + '" value="' + esc(v) + '" autocomplete="off"' + dis +
       (isKey ? ' required' : '') + (list.length ? ' list="dl' + id + '"' : '') + '>' +
       (list.length ? '<datalist id="dl' + id + '">' + list.map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>' : '');
   }
-  return '<div class="field"><label for="' + id + '">' + name + (isKey ? ' *' : '') + '</label>' + input + '</div>';
+  return '<div class="field"><label for="' + id + '">' + name + (isKey && !ro ? ' *' : '') + '</label>' + input + '</div>';
 }
 
 function formButtons(mode) {
@@ -653,7 +906,8 @@ function formButtons(mode) {
     return;
   }
   m.classList.add('hidden');
-  b.innerHTML = (EDITING ? '<button class="btn danger" onclick="formButtons(\'confirm\')">Видалити</button>' : '') +
+  if (!canEdit()) { b.innerHTML = '<button class="btn" onclick="showList()">← До списку</button>'; return; }
+  b.innerHTML = (EDITING && isAdmin() ? '<button class="btn danger" onclick="formButtons(\'confirm\')">Видалити</button>' : '') +
     '<button class="btn primary" onclick="save()">Зберегти</button>';
 }
 
@@ -667,24 +921,36 @@ function savedMsg(base) {
 
 function save(e) {
   if (e) e.preventDefault();
-  const form = document.getElementById('form');
-  const rec = {};
+  if (!canEdit()) return;
+  const form = document.getElementById('form'), vals = {};
   Array.prototype.forEach.call(form.elements, el => {
-    if (el.name) rec[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim();
+    if (el.name) vals[el.name] = el.type === 'checkbox' ? el.checked : el.value.trim();
   });
-  const key = DATA.config.key, k = rec[key];
+  const key = DATA.config.key, k = vals[key];
   if (!k) { toast('Вкажіть номер борту', true); document.getElementById('f0').focus(); return; }
   const dup = DATA.rows.some(r => norm(r[key]) === norm(k) && (!EDITING || norm(r[key]) !== norm(EDITING.key)));
   if (dup) { toast('Борт ' + k + ' вже є в списку', true); return; }
-  enqueue({ op: 'save', record: rec, originalKey: EDITING ? EDITING.key : '',
-            originalUpdated: EDITING ? EDITING.updated : null, ts: Date.now() });
+
+  // Відправляємо лише змінені поля — так не затираються правки інших людей в інших полях.
+  let rec = vals;
+  if (EDITING) {
+    rec = {}; rec[key] = k;
+    DATA.fields.forEach(f => {
+      if (!Object.prototype.hasOwnProperty.call(vals, f.name)) return;
+      const before = EDITING.orig[f.name], now = vals[f.name];
+      const changed = f.checkbox ? isTrue(before) !== now : String(before == null ? '' : before).trim() !== now;
+      if (changed) rec[f.name] = now;
+    });
+    if (Object.keys(rec).length === 1 && norm(k) === norm(EDITING.key) && k === EDITING.key) { toast('Змін немає'); showList(); return; }
+  }
+  enqueue({ op: 'save', record: rec, originalKey: EDITING ? EDITING.key : '', ts: Date.now() });
   toast(savedMsg(EDITING ? 'Збережено' : 'Борт додано'));
   showList(); flush();
 }
 
 function doDelete() {
-  if (!EDITING) return;
-  enqueue({ op: 'delete', key: EDITING.key, originalUpdated: EDITING.updated, ts: Date.now() });
+  if (!EDITING || !isAdmin()) return;
+  enqueue({ op: 'delete', key: EDITING.key, ts: Date.now() });
   toast(savedMsg('Борт ' + EDITING.key + ' видалено'));
   showList(); flush();
 }
@@ -776,10 +1042,9 @@ function copyReport() {
 }
 
 function showList() {
-  document.getElementById('reportView').classList.add('hidden');
-  document.getElementById('formView').classList.add('hidden');
+  ['reportView', 'formView', 'bulkView'].forEach(id => document.getElementById(id).classList.add('hidden'));
   document.getElementById('listView').classList.remove('hidden');
-  renderList();
+  renderList(); renderListBar();
 }
 
 start();
