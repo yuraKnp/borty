@@ -115,7 +115,14 @@
   .seltop { display: flex; justify-content: space-between; align-items: center; font-size: 14px; margin: 0 2px 8px; }
   .linkbtn { border: none; background: none; color: var(--text); font: inherit; font-size: 14px; text-decoration: underline;
              cursor: pointer; padding: 4px 0; }
-  .bottom-inner .btn { padding: 13px 8px; }
+  .bottom-inner .btn { padding: 13px 6px; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #listBar .btn { flex: 1 1 0; }
+  #listBar .btn.primary { flex: 1.25 1 0; }
+  @media (max-width: 360px) {
+    .bottom-inner { gap: 6px; }
+    .bottom-inner .btn { font-size: 13px; padding: 12px 3px; }
+    #listBar .btn.primary { flex: 1.1 1 0; }
+  }
   select:disabled, input:disabled, textarea:disabled { opacity: 1; color: var(--text); background: var(--bg); }
 </style>
 </head>
