@@ -1207,10 +1207,10 @@ function renderBatt() {
 
   // підсумок за типами
   const types = {}, tOrder = [];
-  rows.forEach(r => { const t = String(r[c.type] || '').trim() || '—'; if (!types[t]) { types[t] = {}; tOrder.push(t); } c.counts.forEach(k => { types[t][k] = (types[t][k] || 0) + toInt(r[k]); }); });
+  rows.forEach(r => { if (!battTotal(r)) return; const t = String(r[c.type] || '').trim() || '—'; if (!types[t]) { types[t] = {}; tOrder.push(t); } c.counts.forEach(k => { types[t][k] = (types[t][k] || 0) + toInt(r[k]); }); });
   tOrder.sort(cmpUk);
   const tot = {}; c.counts.forEach(k => { tot[k] = tOrder.reduce((a, t) => a + types[t][k], 0); });
-  document.getElementById('battSum').innerHTML = !rows.length ? '' :
+  document.getElementById('battSum').innerHTML = !tOrder.length ? '' :
     '<div class="bsum"><table><tr><th>Тип</th>' + c.counts.map(k => '<th>' + esc(k) + '</th>').join('') + '<th>Всього</th></tr>' +
     tOrder.map(t => '<tr><td>' + esc(t) + '</td>' + c.counts.map(k => '<td>' + types[t][k] + '</td>').join('') +
       '<td>' + c.counts.reduce((a, k) => a + types[t][k], 0) + '</td></tr>').join('') +
@@ -1225,13 +1225,19 @@ function renderBatt() {
     return;
   }
   list.innerHTML = order.map(l => {
-    const rs = locs[l].slice().sort((a, b) => cmpUk(a[c.type], b[c.type]));
-    const sums = c.counts.map(k => esc(k) + ' ' + rs.reduce((a, r) => a + toInt(r[k]), 0)).join(' · ');
+    // Нульові рядки (заготовка локації, тип, який повністю списали) ховаємо, якщо на локації є батареї
+    const all = locs[l].slice().sort((a, b) => cmpUk(a[c.type], b[c.type]));
+    const nonzero = all.filter(r => battTotal(r) > 0);
+    const rs = nonzero;
+    // У заголовку й рядках показуємо лише ненульові кількості
+    const sums = c.counts.map(k => [k, rs.reduce((a, r) => a + toInt(r[k]), 0)]).filter(x => x[1] > 0)
+      .map(x => esc(x[0]) + ' ' + x[1]).join(' · ');
     return '<div class="bloc"><div class="bloc-head"><b>' + esc(l) + '</b><span class="muted">' + sums + '</span></div>' +
       rs.map(r => '<div class="brow" data-k="' + esc(battKeyOf(r)) + '" onclick="openBattForm(this.dataset.k)"><span>' + esc(r[c.type] || '—') +
         (r._pending ? '<span class="pend">⏳</span>' : '') + '</span><span class="bnums">' +
-        c.counts.map(k => '<span class="badge ' + countClass(k, toInt(r[k])) + '">' + esc(k) + ' ' + toInt(r[k]) + '</span>').join('') +
+        c.counts.filter(k => toInt(r[k]) > 0).map(k => '<span class="badge ' + countClass(k, toInt(r[k])) + '">' + esc(k) + ' ' + toInt(r[k]) + '</span>').join('') +
         '</span></div>').join('') +
+      (rs.length ? '' : '<div class="muted" style="padding:8px 0;border-top:1px solid var(--line)">Батарей немає</div>') +
       (canEdit() ? '<button class="linkbtn" data-l="' + esc(l === 'без локації' ? '' : l) + '" onclick="openBattForm(null, { [BC().loc]: this.dataset.l })">＋ тип на цю локацію</button>' : '') +
       '</div>';
   }).join('');
