@@ -124,6 +124,28 @@
     #listBar .btn.primary { flex: 1.1 1 0; }
   }
   select:disabled, input:disabled, textarea:disabled { opacity: 1; color: var(--text); background: var(--bg); }
+  .seg { display: flex; background: var(--gray-bg); border-radius: 10px; padding: 3px; margin: 0 0 10px; }
+  .seg button { flex: 1; border: none; background: none; color: var(--muted); font: inherit; font-size: 15px; font-weight: 600;
+                padding: 8px; border-radius: 8px; cursor: pointer; }
+  .seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .bsum { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: 10px 0 4px; }
+  .bsum table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .bsum th { text-align: right; font-weight: 600; color: var(--muted); font-size: 12px; padding: 2px 0 6px 8px; }
+  .bsum th:first-child, .bsum td:first-child { text-align: left; padding-left: 0; }
+  .bsum td { text-align: right; padding: 4px 0 4px 8px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .bsum tr.total td { font-weight: 700; }
+  .bloc { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 6px; margin-top: 10px; }
+  .bloc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 8px 0 6px; }
+  .bloc-head b { font-size: 17px; }
+  .brow { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0;
+          border-top: 1px solid var(--line); cursor: pointer; }
+  .brow .bnums { display: flex; gap: 6px; flex: none; }
+  .badge.zero { opacity: .45; }
+  .stepper { display: flex; gap: 8px; align-items: center; }
+  .stepper button { width: 48px; height: 46px; flex: none; border: 1px solid var(--line); background: var(--card); color: var(--text);
+                    border-radius: 10px; font-size: 22px; font-weight: 600; cursor: pointer; }
+  .stepper input { text-align: center; font-size: 18px; font-weight: 600; }
+  .delta { font-size: 13px; color: var(--muted); min-height: 18px; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -138,7 +160,12 @@
     <button class="icon-btn" onclick="refresh()" aria-label="Оновити">⟳</button>
     <button class="icon-btn" onclick="showSetup()" aria-label="Налаштування">⚙</button>
   </header>
+  <div id="modeSeg" class="seg hidden">
+    <button id="segBoards" onclick="setMode('boards')">Борти</button>
+    <button id="segBatt" onclick="setMode('batt')">Батареї</button>
+  </div>
   <div id="syncBar"></div>
+  <div id="boardsPane">
   <div class="searchrow">
     <input id="search" type="search" placeholder="Пошук: номер, тип, локація…" oninput="renderList()">
     <button id="filterBtn" class="filter-btn hidden" onclick="openFilters()" aria-label="Фільтри">
@@ -150,6 +177,19 @@
   <div id="chips" class="chips"></div>
   <div id="selTop" class="seltop hidden"></div>
   <div id="list"><div class="loader">Завантаження…</div></div>
+  </div>
+  <div id="battPane" class="hidden">
+    <div class="searchrow">
+      <input id="battSearch" type="search" placeholder="Пошук за локацією або типом…" oninput="renderBatt()">
+      <button id="battFilterBtn" class="filter-btn" onclick="openFilters()" aria-label="Фільтри батарей">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"/></svg>
+        <span id="battBadge" class="fbadge hidden"></span>
+      </button>
+    </div>
+    <div id="battActive" class="active-filters hidden"></div>
+    <div id="battSum"></div>
+    <div id="battList"></div>
+  </div>
   <div class="bottom"><div class="bottom-inner" id="listBar"></div></div>
 </div>
 
@@ -197,6 +237,20 @@
   <div class="bottom">
     <div id="confirmMsg" class="hidden" style="max-width:560px;margin:0 auto 10px;text-align:center;color:var(--bad);font-weight:600"></div>
     <div class="bottom-inner" id="formButtons"></div>
+  </div>
+</div>
+
+<!-- БАТАРЕЇ: КАРТКА -->
+<div id="battFormView" class="wrap hidden">
+  <header>
+    <button class="icon-btn" onclick="showList()" aria-label="Назад">←</button>
+    <h1 id="battFormTitle"></h1>
+  </header>
+  <div id="battFormMeta" class="meta"></div>
+  <form id="battForm" onsubmit="event.preventDefault(); battSave()"></form>
+  <div class="bottom">
+    <div id="battConfirm" class="hidden" style="max-width:560px;margin:0 auto 10px;text-align:center;color:var(--bad);font-weight:600"></div>
+    <div class="bottom-inner" id="battButtons"></div>
   </div>
 </div>
 
@@ -316,10 +370,17 @@ function recompute() {
   const rows = SERVER.rows.map(r => Object.assign({}, r));
   QUEUE.forEach(op => applyOp(rows, op));
   DATA = Object.assign({}, SERVER, { rows: rows });
+  if (SERVER.batt) {
+    const br = SERVER.batt.rows.map(r => Object.assign({}, r));
+    QUEUE.forEach(op => { if (op.entity === 'batt') applyBattOp(br, op); });
+    DATA.batt = Object.assign({}, SERVER.batt, { rows: br });
+  }
+  renderModeUi();
   renderFilters(); renderChips(); renderList(); renderSync();
 }
 
 function applyOp(rows, op) {
+  if (op.entity === 'batt') return;
   const key = SERVER.config.key;
   if (op.op === 'delete') {
     const i = rows.findIndex(r => norm(r[key]) === norm(op.key));
@@ -345,17 +406,23 @@ function markStatus(r, rec, isNew) {
 }
 
 // ----- черга змін -----
-function currentKey(op) { return op.op === 'delete' ? op.key : op.record[SERVER.config.key]; }
+function currentKey(op) {
+  if (op.entity === 'batt') return op.op === 'delete' ? op.key : battKeyOf(op.record);
+  return op.op === 'delete' ? op.key : op.record[SERVER.config.key];
+}
 
 function enqueue(op) {
   // Нову зміну зливаємо з ще не відправленою зміною того самого борту (крім тих, що вже відправляються).
   const target = op.op === 'delete' ? op.key : op.originalKey;
-  const i = target ? QUEUE.findIndex(q => INFLIGHT.indexOf(q.id) === -1 && q.op === 'save' && norm(currentKey(q)) === norm(target)) : -1;
+  const i = target ? QUEUE.findIndex(q => INFLIGHT.indexOf(q.id) === -1 && q.op === 'save' && (q.entity || '') === (op.entity || '') && norm(currentKey(q)) === norm(target)) : -1;
   if (i !== -1) {
     const q = QUEUE[i];
-    if (op.op === 'save') { Object.assign(q.record, op.record); q.ts = op.ts; }
+    if (op.op === 'save') {
+      Object.assign(q.record, op.record); q.ts = op.ts;
+      if (op.delta) { q.delta = q.delta || {}; Object.keys(op.delta).forEach(k => { q.delta[k] = (q.delta[k] || 0) + op.delta[k]; }); }
+    }
     else if (!q.originalKey) QUEUE.splice(i, 1);    // додали й одразу видалили — у таблицю нічого не йде
-    else QUEUE[i] = { id: q.id, op: 'delete', key: q.originalKey, originalUpdated: q.originalUpdated, ts: op.ts };
+    else QUEUE[i] = { id: q.id, entity: q.entity, op: 'delete', key: q.originalKey, originalUpdated: q.originalUpdated, ts: op.ts };
   } else {
     op.id = uid(); QUEUE.push(op);
   }
@@ -364,7 +431,7 @@ function enqueue(op) {
 
 /** Після успішної зміни наступні зміни того ж борту беруть свіжу позначку «Оновлено». */
 function rebase(done, d) {
-  if (done.op === 'delete') return;
+  if (done.op === 'delete' || done.entity === 'batt') return;
   const c = d.config, oldKey = done.originalKey || done.record[c.key], newKey = done.record[c.key];
   const row = d.rows.find(r => norm(r[c.key]) === norm(newKey));
   const upd = row && c.hasUpdated ? row[c.updated] : null;
@@ -407,6 +474,7 @@ async function flush() {
 
 function describe(op) {
   if (!op) return 'Зміна';
+  if (op.entity === 'batt') return 'Батареї ' + String(op.op === 'delete' ? op.key : battKeyOf(op.record)).replace('\u0001', ' / ');
   if (op.op === 'delete') return 'Видалення борту ' + op.key;
   return op.originalKey ? 'Зміна борту ' + op.originalKey : 'Додавання борту ' + op.record[SERVER.config.key];
 }
@@ -552,6 +620,7 @@ function renderFilters() {
     (active.length > 1 ? '<button class="af plain" onclick="resetFieldFilters()">Скинути всі</button>' : '');
   af.classList.toggle('hidden', !active.length);
 
+  if (MODE === 'batt') return;
   document.getElementById('drawerBody').innerHTML = viewHtml() + fields.map(f => {
     const def = DATA.fields.find(x => x.name === f), seen = {}, counts = {};
     let hasEmpty = false, emptyN = 0;
@@ -575,10 +644,14 @@ function renderFilters() {
 }
 
 function setSel(f, v) { if (v) SEL[f] = v; else delete SEL[f]; renderFilters(); renderChips(); renderList(); }
-function resetFieldFilters() { Object.keys(SEL).forEach(f => delete SEL[f]); renderFilters(); renderChips(); renderList(); }
+function resetFieldFilters() {
+  if (MODE === 'batt') { Object.keys(BSEL).forEach(f => delete BSEL[f]); renderBatt(); return; }
+  Object.keys(SEL).forEach(f => delete SEL[f]); renderFilters(); renderChips(); renderList();
+}
 
 function openFilters() {
-  renderFilters();
+  document.querySelector('.drawer-head h2').textContent = MODE === 'batt' ? 'Фільтри' : 'Фільтри і вигляд';
+  if (MODE === 'batt') renderBattDrawer(); else renderFilters();
   document.getElementById('drawer').classList.add('open');
   document.getElementById('drawerBack').classList.add('open');
   document.getElementById('drawer').setAttribute('aria-hidden', 'false');
@@ -710,6 +783,7 @@ function cardHtml(r) {
 
 function renderList() {
   if (!DATA) return;
+  if (MODE === 'batt') { renderBatt(); return; }
   const rows = visibleRows(), list = document.getElementById('list');
   document.getElementById('count').textContent = rows.length + ' з ' + DATA.rows.length;
   renderSelTop(rows);
@@ -757,6 +831,10 @@ function renderSelTop(rows) {
 }
 function renderListBar() {
   const bar = document.getElementById('listBar');
+  if (MODE === 'batt') {
+    bar.innerHTML = canEdit() ? '<button class="btn primary" onclick="openBattForm(null)">＋ Додати батареї</button>' : '';
+    return;
+  }
   if (SELECTING) {
     bar.innerHTML = '<button class="btn" onclick="exitSelect()">Скасувати</button>' +
       '<button class="btn primary" onclick="openBulk()">Дії з вибраними (' + SELECTED.size + ')</button>';
@@ -1049,9 +1127,252 @@ function copyReport() {
 }
 
 function showList() {
-  ['reportView', 'formView', 'bulkView'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  ['reportView', 'formView', 'bulkView', 'battFormView'].forEach(id => document.getElementById(id).classList.add('hidden'));
   document.getElementById('listView').classList.remove('hidden');
   renderList(); renderListBar();
+}
+
+// ================== БАТАРЕЇ ==================
+let MODE = lsGet('borty_mode_v1') === 'batt' ? 'batt' : 'boards';
+const BSEL = {};          // фільтри батарей: поле → значення
+let BEDIT = null;         // відкритий запис батарей
+
+function BC() { return DATA.batt.config; }
+function toInt(v) { const n = parseInt(String(v == null ? '' : v).replace(/\s/g, ''), 10); return isNaN(n) ? 0 : n; }
+function battKeyOf(r) { const c = (SERVER && SERVER.batt) ? SERVER.batt.config : { loc: 'Локація', type: 'Тип' }; return String(r[c.loc] || '').trim() + '\u0001' + String(r[c.type] || '').trim(); }
+function battKeyNorm(k) { return norm(String(k).split('\u0001')[0]) + '\u0001' + norm(String(k).split('\u0001')[1] || ''); }
+function countClass(name, n) { return (/не\s*бг|несправ/i.test(name) ? 'bad' : 'ok') + (n ? '' : ' zero'); }
+
+function setMode(m) {
+  if (m === MODE) return;
+  if (typeof SELECTING !== 'undefined' && SELECTING) exitSelect();
+  closeFilters();
+  MODE = m; lsSet('borty_mode_v1', m);
+  renderModeUi(); renderList(); renderListBar();
+  document.getElementById('app').scrollTop = 0;
+}
+
+function renderModeUi() {
+  const has = !!(DATA && DATA.batt);
+  if (!has && MODE === 'batt') MODE = 'boards';
+  document.getElementById('modeSeg').classList.toggle('hidden', !has);
+  document.getElementById('segBoards').classList.toggle('on', MODE === 'boards');
+  document.getElementById('segBatt').classList.toggle('on', MODE === 'batt');
+  document.getElementById('boardsPane').classList.toggle('hidden', MODE === 'batt');
+  document.getElementById('battPane').classList.toggle('hidden', MODE !== 'batt');
+}
+
+/** Застосувати зміну батарей з черги до локальної копії (поки вона не відправлена). */
+function applyBattOp(rows, op) {
+  const c = SERVER.batt.config;
+  const find = k => rows.findIndex(r => battKeyNorm(battKeyOf(r)) === battKeyNorm(k));
+  if (op.op === 'delete') { const i = find(op.key); if (i !== -1) rows.splice(i, 1); return; }
+  let i = find(op.originalKey || battKeyOf(op.record));
+  if (i === -1 && op.originalKey) return;
+  let r;
+  if (i === -1) {
+    r = {}; SERVER.batt.fields.forEach(f => { r[f.name] = f.count ? '0' : ''; });
+    rows.push(r);
+  } else r = rows[i];
+  const keep = op.originalKey ? {} : { [c.loc]: r[c.loc] || op.record[c.loc], [c.type]: r[c.type] || op.record[c.type] };
+  Object.assign(r, op.record, keep, { _pending: true });
+  Object.keys(op.delta || {}).forEach(k => { r[k] = String(Math.max(0, toInt(r[k]) + op.delta[k])); });
+}
+
+function battMatches(r, f) { const w = BSEL[f]; return !w || String(r[f] == null ? '' : r[f]).trim() === w; }
+function battBase(skip) { return DATA.batt.rows.filter(r => Object.keys(BSEL).every(f => f === skip || battMatches(r, f))); }
+function battVisible() {
+  const c = BC(), q = document.getElementById('battSearch').value.trim().toLowerCase();
+  return battBase().filter(r => !q || String(r[c.loc] || '').toLowerCase().indexOf(q) !== -1 || String(r[c.type] || '').toLowerCase().indexOf(q) !== -1);
+}
+function battTotal(r) { return BC().counts.reduce((a, k) => a + toInt(r[k]), 0); }
+function cmpUk(a, b) { return String(a).localeCompare(String(b), 'uk', { numeric: true }); }
+
+function renderBatt() {
+  if (!DATA || !DATA.batt) return;
+  const c = BC(), rows = battVisible();
+  const locs = {}, order = [];
+  rows.forEach(r => { const l = String(r[c.loc] || '').trim() || 'без локації'; if (!locs[l]) { locs[l] = []; order.push(l); } locs[l].push(r); });
+  order.sort(cmpUk);
+  document.getElementById('count').textContent = order.length + ' ' + plural(order.length, 'локація', 'локації', 'локацій');
+
+  // активні фільтри
+  const active = Object.keys(BSEL);
+  const badge = document.getElementById('battBadge');
+  badge.textContent = active.length; badge.classList.toggle('hidden', !active.length);
+  document.getElementById('battFilterBtn').classList.toggle('on', active.length > 0);
+  const af = document.getElementById('battActive');
+  af.innerHTML = active.map(f => '<button class="af" data-f="' + esc(f) + '" onclick="setBSel(this.dataset.f, \'\')">' + esc(f) + ': ' + esc(BSEL[f]) + ' ✕</button>').join('');
+  af.classList.toggle('hidden', !active.length);
+
+  // підсумок за типами
+  const types = {}, tOrder = [];
+  rows.forEach(r => { const t = String(r[c.type] || '').trim() || '—'; if (!types[t]) { types[t] = {}; tOrder.push(t); } c.counts.forEach(k => { types[t][k] = (types[t][k] || 0) + toInt(r[k]); }); });
+  tOrder.sort(cmpUk);
+  const tot = {}; c.counts.forEach(k => { tot[k] = tOrder.reduce((a, t) => a + types[t][k], 0); });
+  document.getElementById('battSum').innerHTML = !rows.length ? '' :
+    '<div class="bsum"><table><tr><th>Тип</th>' + c.counts.map(k => '<th>' + esc(k) + '</th>').join('') + '<th>Всього</th></tr>' +
+    tOrder.map(t => '<tr><td>' + esc(t) + '</td>' + c.counts.map(k => '<td>' + types[t][k] + '</td>').join('') +
+      '<td>' + c.counts.reduce((a, k) => a + types[t][k], 0) + '</td></tr>').join('') +
+    (tOrder.length > 1 ? '<tr class="total"><td>Разом</td>' + c.counts.map(k => '<td>' + tot[k] + '</td>').join('') +
+      '<td>' + c.counts.reduce((a, k) => a + tot[k], 0) + '</td></tr>' : '') + '</table></div>';
+
+  // картки локацій
+  const list = document.getElementById('battList');
+  if (!rows.length) {
+    list.innerHTML = '<div class="empty">' + (DATA.batt.rows.length ? 'Нічого не знайдено' :
+      'Ще немає жодного запису.' + (canEdit() ? '<br>Натисніть «Додати батареї».' : '')) + '</div>';
+    return;
+  }
+  list.innerHTML = order.map(l => {
+    const rs = locs[l].slice().sort((a, b) => cmpUk(a[c.type], b[c.type]));
+    const sums = c.counts.map(k => esc(k) + ' ' + rs.reduce((a, r) => a + toInt(r[k]), 0)).join(' · ');
+    return '<div class="bloc"><div class="bloc-head"><b>' + esc(l) + '</b><span class="muted">' + sums + '</span></div>' +
+      rs.map(r => '<div class="brow" data-k="' + esc(battKeyOf(r)) + '" onclick="openBattForm(this.dataset.k)"><span>' + esc(r[c.type] || '—') +
+        (r._pending ? '<span class="pend">⏳</span>' : '') + '</span><span class="bnums">' +
+        c.counts.map(k => '<span class="badge ' + countClass(k, toInt(r[k])) + '">' + esc(k) + ' ' + toInt(r[k]) + '</span>').join('') +
+        '</span></div>').join('') +
+      (canEdit() ? '<button class="linkbtn" data-l="' + esc(l === 'без локації' ? '' : l) + '" onclick="openBattForm(null, { [BC().loc]: this.dataset.l })">＋ тип на цю локацію</button>' : '') +
+      '</div>';
+  }).join('');
+}
+
+function setBSel(f, v) { if (v) BSEL[f] = v; else delete BSEL[f]; renderBatt(); if (document.getElementById('drawer').classList.contains('open')) renderBattDrawer(); }
+
+function renderBattDrawer() {
+  const c = BC();
+  const groups = [c.loc, c.type].map(f => {
+    const totals = {}, seen = {};
+    DATA.batt.rows.forEach(r => { const v = String(r[f] || '').trim(); if (v) seen[v] = 1; });
+    battBase(f).forEach(r => { const v = String(r[f] || '').trim(); if (v) totals[v] = (totals[v] || 0) + battTotal(r); });
+    const cur = BSEL[f] || '';
+    const opt = (v, t, n) => '<button class="opt' + (cur === v ? ' sel' : '') + (n === 0 && cur !== v ? ' zero' : '') + '" data-f="' + esc(f) +
+      '" data-v="' + esc(v) + '" onclick="setBSel(this.dataset.f, this.dataset.v)">' + esc(t) + (n == null ? '' : '<span class="n">' + n + '</span>') + '</button>';
+    return '<div class="fgroup"><h3>' + esc(f) + '</h3><div class="opts">' + opt('', 'Усі', null) +
+      Object.keys(seen).sort(cmpUk).map(v => opt(v, v, totals[v] || 0)).join('') + '</div></div>';
+  }).join('');
+  document.getElementById('drawerBody').innerHTML = groups;
+  const n = battVisible().length;
+  document.getElementById('drawerShow').textContent = 'Показати';
+}
+
+// ----- картка батарей -----
+function openBattForm(key, prefill) {
+  const c = BC();
+  const rec = key ? DATA.batt.rows.find(r => battKeyNorm(battKeyOf(r)) === battKeyNorm(key)) : null;
+  if (key && !rec) { toast('Запис не знайдено. Оновіть список.', true); return; }
+  if (!rec && !canEdit()) return;
+  const ro = !canEdit();
+  BEDIT = rec ? { key: battKeyOf(rec), orig: Object.assign({}, rec) } : null;
+  const src = rec || prefill || {};
+  document.getElementById('battFormTitle').textContent = rec ? (rec[c.type] || 'Батареї') : 'Додати батареї';
+  const meta = [];
+  if (rec) meta.push('Локація: ' + (rec[c.loc] || '—'));
+  if (rec && (rec[c.updated] || rec[c.updatedBy])) meta.push('Оновлено ' + (rec[c.updated] || '') + (rec[c.updatedBy] ? ' · ' + rec[c.updatedBy] : ''));
+  if (rec && rec._pending) meta.push('⏳ є невідправлені зміни');
+  if (!rec) meta.push('Якщо такий тип на цій локації вже є, кількість додасться до наявної.');
+  if (ro) meta.push('Лише перегляд');
+  document.getElementById('battFormMeta').innerHTML = meta.map(esc).join('<br>');
+
+  document.getElementById('battForm').innerHTML = DATA.batt.fields.map((f, i) => {
+    const id = 'bf' + i, name = esc(f.name), dis = ro ? ' disabled' : '';
+    const v = src[f.name] == null ? '' : String(src[f.name]);
+    let input;
+    if (f.count) {
+      const n = rec ? toInt(v) : 0;
+      input = '<div class="stepper"><button type="button" onclick="battStep(' + i + ', -1)"' + dis + ' aria-label="Менше">−</button>' +
+        '<input id="' + id + '" name="' + name + '" data-count="1" data-orig="' + n + '" type="number" inputmode="numeric" min="0" step="1" value="' + n + '"' + dis +
+        ' oninput="battDeltaHint(' + i + ')"><button type="button" onclick="battStep(' + i + ', 1)"' + dis + ' aria-label="Більше">+</button></div>' +
+        '<div class="delta" id="' + id + 'd"></div>';
+    } else if (f.options && f.options.length) {
+      const opts = f.options.indexOf(v) === -1 && v ? [v].concat(f.options) : f.options;
+      input = '<select id="' + id + '" name="' + name + '"' + dis + '><option value="">—</option>' +
+        opts.map(o => '<option' + (o === v ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
+    } else if (/приміт|комент|опис/i.test(f.name)) {
+      input = '<textarea id="' + id + '" name="' + name + '"' + dis + '>' + esc(v) + '</textarea>';
+    } else {
+      const seen = {};
+      DATA.batt.rows.forEach(r => { const x = String(r[f.name] || '').trim(); if (x) seen[x] = 1; });
+      const list = ro ? [] : Object.keys(seen).sort(cmpUk);
+      input = '<input id="' + id + '" name="' + name + '" value="' + esc(v) + '" autocomplete="off"' + dis +
+        (list.length ? ' list="' + id + 'l"' : '') + '>' +
+        (list.length ? '<datalist id="' + id + 'l">' + list.map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>' : '');
+    }
+    const req = (f.name === c.loc || f.name === c.type) && !ro ? ' *' : '';
+    return '<div class="field"><label for="' + id + '">' + name + req + '</label>' + input + '</div>';
+  }).join('') + '<button type="submit" class="hidden"></button>';
+  battButtons('normal');
+  ['listView', 'formView', 'bulkView', 'reportView'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  document.getElementById('battFormView').classList.remove('hidden');
+  document.getElementById('app').scrollTop = 0;
+}
+
+function battStep(i, d) {
+  const el = document.getElementById('bf' + i);
+  el.value = Math.max(0, toInt(el.value) + d);
+  battDeltaHint(i);
+}
+function battDeltaHint(i) {
+  const el = document.getElementById('bf' + i), d = toInt(el.value) - toInt(el.dataset.orig);
+  document.getElementById('bf' + i + 'd').textContent = BEDIT && d ? (d > 0 ? '+' : '') + d + ' від поточної кількості' : '';
+}
+
+function battButtons(mode) {
+  const b = document.getElementById('battButtons'), m = document.getElementById('battConfirm');
+  if (mode === 'confirm') {
+    m.textContent = 'Видалити запис «' + BEDIT.key.replace('\u0001', ' / ') + '»?';
+    m.classList.remove('hidden');
+    b.innerHTML = '<button class="btn" onclick="battButtons(\'normal\')">Ні</button>' +
+                  '<button class="btn danger-fill" onclick="battDelete()">Так, видалити</button>';
+    return;
+  }
+  m.classList.add('hidden');
+  if (!canEdit()) { b.innerHTML = '<button class="btn" onclick="showList()">← До списку</button>'; return; }
+  b.innerHTML = (BEDIT && isAdmin() ? '<button class="btn danger" onclick="battButtons(\'confirm\')">Видалити</button>' : '') +
+    '<button class="btn primary" onclick="battSave()">Зберегти</button>';
+}
+
+function battSave() {
+  if (!canEdit()) return;
+  const c = BC(), vals = {}, delta = {};
+  let bad = '';
+  Array.prototype.forEach.call(document.getElementById('battForm').elements, el => {
+    if (!el.name) return;
+    if (el.dataset.count) {
+      const raw = el.value.trim();
+      if (raw !== '' && !/^\d+$/.test(raw)) bad = 'Кількість має бути цілим числом від 0';
+      const n = toInt(raw), d = n - toInt(el.dataset.orig);
+      if (d || !BEDIT) delta[el.name] = d;
+    } else vals[el.name] = el.value.trim();
+  });
+  if (bad) { toast(bad, true); return; }
+  if (!vals[c.loc] || !vals[c.type]) { toast('Вкажіть локацію і тип', true); return; }
+  const newKey = vals[c.loc] + '\u0001' + vals[c.type];
+  let rec = vals;
+  if (BEDIT) {
+    const renamed = battKeyNorm(newKey) !== battKeyNorm(BEDIT.key);
+    if (renamed && DATA.batt.rows.some(r => battKeyNorm(battKeyOf(r)) === battKeyNorm(newKey))) {
+      toast('Для «' + vals[c.loc] + ' / ' + vals[c.type] + '» вже є запис — змініть кількість у ньому', true); return;
+    }
+    rec = { [c.loc]: vals[c.loc], [c.type]: vals[c.type] };
+    Object.keys(vals).forEach(k => {
+      if (k === c.loc || k === c.type) return;
+      if (String(BEDIT.orig[k] == null ? '' : BEDIT.orig[k]).trim() !== vals[k]) rec[k] = vals[k];
+    });
+    if (!renamed && Object.keys(rec).length === 2 && !Object.keys(delta).length) { toast('Змін немає'); showList(); return; }
+  } else if (!Object.keys(delta).some(k => delta[k] > 0)) {
+    toast('Вкажіть кількість', true); return;
+  }
+  enqueue({ entity: 'batt', op: 'save', record: rec, delta: delta, originalKey: BEDIT ? BEDIT.key : '', ts: Date.now() });
+  toast(savedMsg(BEDIT ? 'Збережено' : 'Додано'));
+  showList(); flush();
+}
+
+function battDelete() {
+  if (!BEDIT || !isAdmin()) return;
+  enqueue({ entity: 'batt', op: 'delete', key: BEDIT.key, ts: Date.now() });
+  toast(savedMsg('Запис видалено'));
+  showList(); flush();
 }
 
 start();
