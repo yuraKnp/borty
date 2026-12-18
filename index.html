@@ -160,6 +160,12 @@
   .imp-opt { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
   .imp-opt input { width: 20px; height: 20px; flex: none; }
   .imp-opt select { padding: 6px 8px; width: auto; }
+  .card-note-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
+  .card-note-row .card-note { flex: 1; min-width: 0; margin-top: 0; }
+  .copy-btn { flex: none; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 8px;
+              font: inherit; font-size: 12px; padding: 4px 8px; cursor: pointer; white-space: nowrap; }
+  .label-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .label-row label { margin-bottom: 0 !important; }
 </style>
 </head>
 <body>
@@ -827,7 +833,28 @@ function cardHtml(r) {
     (r._pending ? '<span class="pend">⏳ не відправлено</span>' : '') + '</span>' +
     (st ? '<span class="badge ' + statusClass(st) + '">' + esc(st) + (d != null ? ' · ' + daysLabel(d) : '') + '</span>' : '') +
     '</div>' + (sub ? '<div class="muted">' + esc(sub) + '</div>' : '') +
-    (note ? '<div class="card-note">' + esc(note) + '</div>' : '') + '</div></div>';
+    (note ? '<div class="card-note-row"><div class="card-note">' + esc(note) + '</div>' +
+      (SELECTING ? '' : '<button class="copy-btn" data-k="' + esc(k) + '" onclick="copyNote(event, this.dataset.k)" aria-label="Копіювати примітку">⧉ Копіювати</button>') +
+      '</div>' : '') + '</div></div>';
+}
+/** Копіювання всієї примітки борту (у списку видно лише 2 рядки). */
+function copyNote(e, k) {
+  e.stopPropagation();                           // не відкривати картку
+  const nf = noteField(), r = DATA.rows.find(x => String(x[DATA.config.key]) === String(k));
+  if (nf && r) copyText(String(r[nf] || ''), 'Примітку скопійовано');
+}
+function copyText(text, okMsg) {
+  const ok = () => toast(okMsg || 'Скопійовано');
+  const fallback = () => {
+    const t = document.createElement('textarea');
+    t.value = text; t.setAttribute('readonly', ''); t.style.position = 'absolute'; t.style.left = '-9999px';
+    document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+    let done = false; try { done = document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(t);
+    done ? ok() : toast('Не вдалося скопіювати', true);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback);
+  else fallback();
 }
 function noteField() { const f = DATA.fields.find(x => /приміт|коментар/i.test(x.name)); return f ? f.name : null; }
 
@@ -1030,7 +1057,11 @@ function fieldHtml(f, value, isKey, ro) {
       (isKey ? ' required' : '') + (list.length ? ' list="dl' + id + '"' : '') + '>' +
       (list.length ? '<datalist id="dl' + id + '">' + list.map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>' : '');
   }
-  return '<div class="field"><label for="' + id + '">' + name + (isKey && !ro ? ' *' : '') + '</label>' + input + '</div>';
+  const isNote = !isKey && !f.checkbox && !(f.options && f.options.length) && /приміт|комент|опис|нотат/i.test(f.name);
+  const label = '<label for="' + id + '">' + name + (isKey && !ro ? ' *' : '') + '</label>';
+  return '<div class="field">' + (isNote ? '<div class="label-row">' + label +
+    '<button type="button" class="copy-btn" onclick="copyText(document.getElementById(\'' + id + '\').value, \'Примітку скопійовано\')">⧉ Копіювати</button></div>' : label) +
+    input + '</div>';
 }
 
 function formButtons(mode) {
