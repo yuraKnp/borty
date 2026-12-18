@@ -146,6 +146,8 @@
                     border-radius: 10px; font-size: 22px; font-weight: 600; cursor: pointer; }
   .stepper input { text-align: center; font-size: 18px; font-weight: 600; }
   .delta { font-size: 13px; color: var(--muted); min-height: 18px; margin-top: 4px; }
+  .card-note { font-size: 13px; margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--line); color: var(--text);
+               overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: pre-line; }
 </style>
 </head>
 <body>
@@ -197,7 +199,7 @@
 <div id="setupView" class="wrap hidden">
   <header><h1>Облік бортів</h1></header>
   <div id="loginBox">
-    <div class="field"><label for="setupUrl">Адреса API (з Apps Script, закінчується на /exec)</label>
+    <div class="field" id="urlField"><label for="setupUrl">Адреса API (з Apps Script, закінчується на /exec)</label>
       <input id="setupUrl" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec"></div>
     <div class="field"><label for="setupCode">Код доступу</label>
       <input id="setupCode" autocomplete="off" autocapitalize="characters" placeholder="ABCD2345"
@@ -283,6 +285,11 @@
 <script>
 // SERVER — останні дані з таблиці (зберігаються на телефоні); QUEUE — зміни, ще не відправлені;
 // DATA — те, що бачить користувач (SERVER + QUEUE).
+// ===== АДРЕСА API =====
+const API_URL = 'https://script.google.com/macros/s/AKfycbz5bIdWQsbuklgpi7B7WDFRuv1Jt7dm1nlADJNtjxz7Il3vJ8h6-wwPAW7Eq_Wfa7ww/exec';
+const API_FIXED = /^https?:\/\/\S+\/exec$/.test(API_URL);
+// =======================
+
 let SERVER = null, DATA = null, QUEUE = [], FAILED = [], FILTER = '', EDITING = null;
 let SYNCING = false, INFLIGHT = [], OFFLINE = !navigator.onLine, LAST_ERROR = '';
 const LS_Q = 'borty_queue_v1', LS_D = 'borty_data_v1', LS_A = 'borty_auth_v1';
@@ -326,6 +333,7 @@ async function api(payload, auth) {
 
 // ----- запуск і завантаження -----
 function start() {
+  if (AUTH && API_FIXED && AUTH.url !== API_URL) { AUTH.url = API_URL; lsSet(LS_A, AUTH); }   // адреса завжди з застосунку
   if (!AUTH) { showSetup(); return; }
   renderListBar();
   const cached = lsGet(LS_D);
@@ -525,6 +533,7 @@ function showSetup() {
   document.getElementById('setupCode').value = '';
   document.getElementById('logoutBox').classList.toggle('hidden', !AUTH);
   document.getElementById('loginBox').classList.toggle('hidden', !!AUTH);
+  document.getElementById('urlField').classList.toggle('hidden', API_FIXED);
   if (AUTH) document.getElementById('who').textContent = (AUTH.user || '') + ' · ' + ROLE_LABEL[role()];
   const m = /[#&]api=([^&]+)/.exec(location.hash);   // посилання виду …/#api=<адреса> заповнює адресу саме
   if (!AUTH && m) document.getElementById('setupUrl').value = decodeURIComponent(m[1]);
@@ -532,7 +541,7 @@ function showSetup() {
 }
 
 async function doLogin() {
-  const url = document.getElementById('setupUrl').value.trim();
+  const url = API_FIXED ? API_URL : document.getElementById('setupUrl').value.trim();
   const code = document.getElementById('setupCode').value.trim();
   const errBox = document.getElementById('setupErr');
   if (!/^https?:\/\/\S+$/.test(url)) { errBox.textContent = 'Вставте адресу API (закінчується на /exec)'; return; }
@@ -694,6 +703,7 @@ function applyMe(me) {
   AUTH.role = me.role; AUTH.user = me.user; lsSet(LS_A, AUTH);
   if (was && was !== me.role) toast('Ваші права змінено: ' + ROLE_LABEL[me.role]);
   if (!canEdit() && SELECTING) exitSelect(); else renderListBar();
+  renderModeUi(); renderList();
 }
 
 // ----- дні в статусі -----
@@ -772,14 +782,17 @@ function cardHtml(r) {
   const c = DATA.config, k = r[c.key], sel = SELECTING && SELECTED.has(norm(k));
   const sub = (c.subtitle || []).map(f => r[f]).filter(Boolean).join(' · ');
   const st = r[c.status] || '', d = daysIn(r);
+  const nf = noteField(), note = nf ? String(r[nf] || '').trim() : '';
   return '<div class="card' + (SELECTING ? ' selecting' : '') + (sel ? ' selected' : '') + '" data-k="' + esc(k) +
     '" onclick="cardClick(this.dataset.k)">' +
     (SELECTING ? '<span class="tick">' + (sel ? '✓' : '') + '</span>' : '') +
     '<div class="card-main"><div class="card-top"><span class="card-id">' + esc(k) +
     (r._pending ? '<span class="pend">⏳ не відправлено</span>' : '') + '</span>' +
     (st ? '<span class="badge ' + statusClass(st) + '">' + esc(st) + (d != null ? ' · ' + daysLabel(d) : '') + '</span>' : '') +
-    '</div>' + (sub ? '<div class="muted">' + esc(sub) + '</div>' : '') + '</div></div>';
+    '</div>' + (sub ? '<div class="muted">' + esc(sub) + '</div>' : '') +
+    (note ? '<div class="card-note">' + esc(note) + '</div>' : '') + '</div></div>';
 }
+function noteField() { const f = DATA.fields.find(x => /приміт|коментар/i.test(x.name)); return f ? f.name : null; }
 
 function renderList() {
   if (!DATA) return;
@@ -833,6 +846,7 @@ function renderListBar() {
   const bar = document.getElementById('listBar');
   if (MODE === 'batt') {
     bar.innerHTML = canEdit() ? '<button class="btn primary" onclick="openBattForm(null)">＋ Додати батареї</button>' : '';
+    bar.closest('.bottom').classList.toggle('hidden', !bar.innerHTML);
     return;
   }
   if (SELECTING) {
@@ -840,9 +854,10 @@ function renderListBar() {
       '<button class="btn primary" onclick="openBulk()">Дії з вибраними (' + SELECTED.size + ')</button>';
     return;
   }
-  bar.innerHTML = '<button class="btn" onclick="openReport()">📋 Звіт</button>' +
-    (canEdit() ? '<button class="btn" onclick="startSelect()">☑ Вибрати</button>' +
-                 '<button class="btn primary" onclick="openForm(null)">＋ Додати</button>' : '');
+  bar.innerHTML = canEdit() ? '<button class="btn" onclick="openReport()">📋 Звіт</button>' +
+    '<button class="btn" onclick="startSelect()">☑ Вибрати</button>' +
+    '<button class="btn primary" onclick="openForm(null)">＋ Додати</button>' : '';
+  bar.closest('.bottom').classList.toggle('hidden', !bar.innerHTML);   // «перегляд» — без нижньої панелі
 }
 
 // ----- масові дії -----
@@ -1153,7 +1168,7 @@ function setMode(m) {
 }
 
 function renderModeUi() {
-  const has = !!(DATA && DATA.batt);
+  const has = !!(DATA && DATA.batt) && canEdit();
   if (!has && MODE === 'batt') MODE = 'boards';
   document.getElementById('modeSeg').classList.toggle('hidden', !has);
   document.getElementById('segBoards').classList.toggle('on', MODE === 'boards');
