@@ -1,6 +1,6 @@
 // Офлайн-робота: файли застосунку зберігаються на телефоні.
 // Після оновлення файлів на GitHub змініть номер версії нижче — телефони підтягнуть нову версію.
-const CACHE = 'borty-v9';
+const CACHE = 'borty-v10';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

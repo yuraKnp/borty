@@ -148,6 +148,18 @@
   .delta { font-size: 13px; color: var(--muted); min-height: 18px; margin-top: 4px; }
   .card-note { font-size: 13px; margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--line); color: var(--text);
                overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: pre-line; }
+  .imp-sum { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 12px 0; }
+  .imp-sum div { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .imp-sum b { display: block; font-size: 22px; }
+  .imp-box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: 10px 0; font-size: 14px; }
+  .imp-box h3 { font-size: 14px; margin: 0 0 6px; }
+  .imp-box details summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  .imp-box ul { margin: 6px 0 0; padding-left: 18px; }
+  .imp-box li { margin: 3px 0; }
+  .imp-warn { border-color: var(--warn); }
+  .imp-opt { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+  .imp-opt input { width: 20px; height: 20px; flex: none; }
+  .imp-opt select { padding: 6px 8px; width: auto; }
 </style>
 </head>
 <body>
@@ -209,6 +221,7 @@
   <div id="logoutBox" class="hidden">
     <div class="meta">Ви увійшли як <b id="who"></b></div>
     <button class="btn" style="width:100%;margin-bottom:8px" onclick="closeSetup()">← Назад до списку</button>
+    <button id="importBtn" class="btn hidden" style="width:100%;margin-bottom:8px" onclick="openImport()">📥 Імпорт зі звіту</button>
     <button class="btn danger" style="width:100%" onclick="logout()">Вийти</button>
   </div>
   <div id="setupErr" class="meta" style="color:var(--bad);margin-top:12px"></div>
@@ -240,6 +253,18 @@
     <div id="confirmMsg" class="hidden" style="max-width:560px;margin:0 auto 10px;text-align:center;color:var(--bad);font-weight:600"></div>
     <div class="bottom-inner" id="formButtons"></div>
   </div>
+</div>
+
+<!-- ІМПОРТ ЗІ ЗВІТУ (адмін) -->
+<div id="importView" class="wrap hidden">
+  <header>
+    <button class="icon-btn" onclick="showList()" aria-label="Назад">←</button>
+    <h1>Імпорт зі звіту</h1>
+  </header>
+  <div class="meta">Вставте текст звіту («Станом на: …»). Спершу буде попередній перегляд — таблиця зміниться лише після «Застосувати».</div>
+  <textarea id="importText" spellcheck="false" style="min-height:30vh;font-size:14px" placeholder="Станом на: 18.12.2026&#10;&#10;БПЛА NEMESIS 3.5&#10;Всього бортів: 31&#10;&#10;32040 ✅📡БГ&#10;…"></textarea>
+  <div id="importPreview"></div>
+  <div class="bottom"><div class="bottom-inner" id="importButtons"></div></div>
 </div>
 
 <!-- БАТАРЕЇ: КАРТКА -->
@@ -286,8 +311,6 @@
 // SERVER — останні дані з таблиці (зберігаються на телефоні); QUEUE — зміни, ще не відправлені;
 // DATA — те, що бачить користувач (SERVER + QUEUE).
 // ===== АДРЕСА API =====
-// Вставте сюди адресу вебзастосунку Apps Script (закінчується на /exec). Тоді користувачам
-// не треба її вводити — лише код доступу. Поки тут заглушка, поле адреси показується при вході.
 const API_URL = 'https://script.google.com/macros/s/AKfycbz5bIdWQsbuklgpi7B7WDFRuv1Jt7dm1nlADJNtjxz7Il3vJ8h6-wwPAW7Eq_Wfa7ww/exec';
 const API_FIXED = /^https?:\/\/\S+\/exec$/.test(API_URL);
 // =======================
@@ -387,6 +410,7 @@ function recompute() {
   }
   renderModeUi();
   renderFilters(); renderChips(); renderList(); renderSync();
+  if (typeof IMPORT !== 'undefined' && IMPORT && !document.getElementById('importView').classList.contains('hidden')) refreshImportPreview();
 }
 
 function applyOp(rows, op) {
@@ -537,6 +561,7 @@ function showSetup() {
   document.getElementById('loginBox').classList.toggle('hidden', !!AUTH);
   document.getElementById('urlField').classList.toggle('hidden', API_FIXED);
   if (AUTH) document.getElementById('who').textContent = (AUTH.user || '') + ' · ' + ROLE_LABEL[role()];
+  document.getElementById('importBtn').classList.toggle('hidden', !(AUTH && isAdmin() && SERVER));
   const m = /[#&]api=([^&]+)/.exec(location.hash);   // посилання виду …/#api=<адреса> заповнює адресу саме
   if (!AUTH && m) document.getElementById('setupUrl').value = decodeURIComponent(m[1]);
   document.getElementById('setupErr').textContent = '';
@@ -1154,7 +1179,7 @@ function copyReport() {
 }
 
 function showList() {
-  ['reportView', 'formView', 'bulkView', 'battFormView'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  ['reportView', 'formView', 'bulkView', 'battFormView', 'importView'].forEach(id => document.getElementById(id).classList.add('hidden'));
   document.getElementById('listView').classList.remove('hidden');
   renderList(); renderListBar();
 }
@@ -1406,6 +1431,210 @@ function battDelete() {
   enqueue({ entity: 'batt', op: 'delete', key: BEDIT.key, ts: Date.now() });
   toast(savedMsg('Запис видалено'));
   showList(); flush();
+}
+
+// ================== ІМПОРТ ЗІ ЗВІТУ ==================
+// PARSER-START
+/**
+ * Розбирає текст звіту. ctx: { statusOptions: [...], knownLocs: [...] }.
+ * Повертає { rows: [{ Борт, Тип, Статус, '📡', Модифікація, БГ, Локація, Примітка }], groups, noStatus }.
+ */
+function parseReport(text, ctx) {
+  const strip = x => String(x || '').replace(/\uFE0F/g, '').replace(/\s+/g, '');
+  const want = { ok: '✅', stop: '✅🛑', fly: '✔', repair: '🛠', bad: '❌' };
+  const fallback = { ok: '✅ справний', stop: '✅🛑 справний (стоп)', fly: '✔️ обліт', repair: '🛠️ ремонт', bad: '❌ несправний' };
+  const statusName = k => {
+    const o = (ctx.statusOptions || []).find(o => { const m = String(o).match(/^[^\p{L}\p{N}]+/u); return m && strip(m[0]) === want[k]; });
+    return o || fallback[k];
+  };
+  const STATUS = [['✅🛑', 'stop', ''], ['✅', 'ok', ''], ['✔', 'fly', ''], ['🛠🛑', 'repair', '🛑'], ['🛠', 'repair', ''], ['❌', 'bad', ''], ['🛑', 'stop', '']];
+  // відомі локації: з таблиці + основні; довші — першими
+  const locs = {};
+  ['Дніпро', 'Київ'].concat(ctx.knownLocs || []).forEach(l => {
+    l = String(l || '').replace(/^на\s+/i, '').trim();
+    if (l && !/\d/.test(l) && l.length <= 30 && !locs[l.toLowerCase()]) locs[l.toLowerCase()] = l;
+  });
+  const locNames = Object.keys(locs).sort((a, b) => b.length - a.length);
+  const escRe = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const locRe = locNames.length ? new RegExp('(на\\s+)?(' + locNames.map(escRe).join('|') + ')(?![\\p{L}])', 'iu') : null;
+
+  const lines = String(text || '').split(/\r?\n/).map(l => l.trim());
+  const rows = [], groups = [], noStatus = [];
+  let typ = '', group = null;
+  const isCount = l => /^(Всього|Кількість)/i.test(l);
+  const isBoard = l => /\d{4}/.test(l) && !isCount(l) && !/^Станом/i.test(l);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line || /^Станом/i.test(line)) continue;
+    if (isCount(line)) {
+      const n = (line.match(/\d+/) || [])[0];
+      group = { name: typ, expected: n ? +n : null, found: 0 }; groups.push(group); continue;
+    }
+    if (!isBoard(line)) {                       // заголовок групи (тип)
+      typ = line.replace(/\s+/g, ' ').trim();
+      let j = i + 1; while (j < lines.length && !lines[j]) j++;
+      const next = lines[j] || '';
+      if (!isCount(next) && !(group && group.found === 0)) { group = { name: typ, expected: null, found: 0 }; groups.push(group); }
+      continue;
+    }
+    const m = /^(\S+?)(?=[\s✅❌🛠✔🛑]|$)/u.exec(line);
+    const id = m[1];
+    let rest = line.slice(m[0].length).replace(/\uFE0F/g, '').trim().replace(/^-+/, '').trim();
+    let status = '', extra = '';
+    for (const [e, k, x] of STATUS) { if (rest.startsWith(e)) { status = statusName(k); extra = x; rest = rest.slice(e.length); break; } }
+    const radio = rest.indexOf('📡') !== -1; rest = rest.split('📡').join(' ');
+    const notes = []; rest = rest.replace(/\(([^)]*)\)/g, (a, x) => { if (x.trim()) notes.push(x.trim()); return ' '; });
+    let bg = '';
+    if (/НЕ\s*БГ/i.test(rest)) { bg = 'НЕ БГ'; rest = rest.replace(/НЕ\s*БГ/gi, ' '); }
+    else if (/БГ/.test(rest)) { bg = 'БГ'; rest = rest.replace(/БГ/g, ' '); }
+    let mod = '';
+    const mm = /(?<![A-Za-z])(XXL|XL|XS)(?![A-Za-z])/.exec(rest);
+    if (mm) { mod = mm[1]; rest = rest.slice(0, mm.index) + ' ' + rest.slice(mm.index + mm[0].length); }
+    let loc = '';
+    const ml = locRe && locRe.exec(rest);
+    if (ml) { loc = (ml[1] ? 'на ' : '') + locs[ml[2].toLowerCase()]; rest = rest.slice(0, ml.index) + ' ' + rest.slice(ml.index + ml[0].length); }
+    if (status && /✔/.test(fallback.fly) && status === statusName('fly')) rest = rest.replace(/^\s*(на\s+)?обліт(?![\p{L}])/iu, ' ');
+    rest = rest.replace(/\s*-\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    const note = [extra, rest].concat(notes).filter(Boolean).join(' ').trim();
+    if (!status) noStatus.push(id);
+    if (!group) { group = { name: typ, expected: null, found: 0 }; groups.push(group); }
+    group.found++;
+    rows.push({ 'Борт': id, 'Тип': typ, 'Статус': status, '📡': radio, 'Модифікація': mod, 'БГ': bg, 'Локація': loc, 'Примітка': note });
+  }
+  return { rows: rows, groups: groups, noStatus: noStatus };
+}
+// PARSER-END
+
+let IMPORT = null;   // { rows, groups, noStatus, diff }
+
+function openImport() {
+  if (!isAdmin() || !SERVER) return;
+  ['setupView', 'listView', 'formView', 'bulkView', 'reportView', 'battFormView'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  document.getElementById('importView').classList.remove('hidden');
+  document.getElementById('importPreview').innerHTML = '';
+  document.getElementById('importText').disabled = false;
+  IMPORT = null; importButtons('edit');
+  document.getElementById('app').scrollTop = 0;
+}
+
+function importButtons(mode, busy) {
+  const b = document.getElementById('importButtons');
+  if (mode === 'edit') { b.innerHTML = '<button class="btn primary" onclick="previewImport()">Розібрати</button>'; return; }
+  b.innerHTML = '<button class="btn" onclick="editImport()"' + (busy ? ' disabled' : '') + '>Змінити текст</button>' +
+    '<button class="btn primary" onclick="applyImport()"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Застосовую…' : 'Застосувати') + '</button>';
+}
+function editImport() {
+  IMPORT = null; document.getElementById('importPreview').innerHTML = '';
+  document.getElementById('importText').disabled = false; importButtons('edit');
+}
+
+/** Порівняння зі звітом: що додасться, що зміниться, чого немає у звіті. */
+function importDiff(rows) {
+  const c = SERVER.config, byKey = {}, names = {};
+  SERVER.fields.forEach(f => { names[f.name] = f; });
+  SERVER.rows.forEach(r => { byKey[norm(r[c.key])] = r; });
+  const added = [], changed = [], same = [], seen = {};
+  rows.forEach(rec => {
+    const k = norm(rec['Борт']);
+    if (seen[k]) return; seen[k] = 1;
+    const old = byKey[k];
+    if (!old) { added.push(rec); return; }
+    const diffs = [];
+    Object.keys(rec).forEach(f => {
+      if (f === 'Борт' || !names[f]) return;
+      const a = old[f], v = rec[f];
+      const eq = names[f].checkbox ? isTrue(a) === (v === true) : String(a == null ? '' : a).trim() === String(v).trim();
+      if (!eq) diffs.push({ f: f, from: names[f].checkbox ? (isTrue(a) ? 'так' : 'ні') : String(a || '—'), to: names[f].checkbox ? (v ? 'так' : 'ні') : String(v || '—') });
+    });
+    (diffs.length ? changed : same).push({ rec: rec, diffs: diffs });
+  });
+  const missing = SERVER.rows.filter(r => !seen[norm(r[c.key])]);
+  return { added: added, changed: changed, same: same, missing: missing };
+}
+
+function previewImport() {
+  const text = document.getElementById('importText').value;
+  const st = SERVER.fields.find(f => f.name === SERVER.config.status);
+  const locF = SERVER.fields.find(f => f.name === 'Локація');
+  const knownLocs = {};
+  SERVER.rows.forEach(r => { const l = String(r['Локація'] || '').trim(); if (l) knownLocs[l] = 1; });
+  ((locF && locF.options) || []).forEach(o => { knownLocs[o] = 1; });
+  const res = parseReport(text, { statusOptions: (st && st.options) || [], knownLocs: Object.keys(knownLocs) });
+  if (!res.rows.length) { toast('Не знайдено жодного борту. Перевірте текст.', true); return; }
+  // лише поля, які є в таблиці
+  const have = {}; SERVER.fields.forEach(f => { have[f.name] = 1; });
+  res.rows = res.rows.map(r => { const o = { 'Борт': r['Борт'] }; Object.keys(r).forEach(k => { if (have[k]) o[k] = r[k]; }); return o; });
+  res.diff = importDiff(res.rows);
+  IMPORT = res;
+  renderImportPreview();
+  document.getElementById('importText').disabled = true;
+  importButtons('preview');
+  document.getElementById('importPreview').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function renderImportPreview() {
+  const R = IMPORT, d = R.diff, c = SERVER.config;
+  const st = SERVER.fields.find(f => f.name === c.status), opts = (st && st.options) || [];
+  const bad = R.groups.filter(g => g.expected != null && g.expected !== g.found);
+  const li = x => '<li>' + x + '</li>';
+  const list = (title, items, open) => items.length ? '<details' + (open ? ' open' : '') + '><summary>' + title + ' (' + items.length + ')</summary><ul>' + items.join('') + '</ul></details>' : '';
+  let html = '<div class="imp-sum">' +
+    '<div><b>' + R.rows.length + '</b>бортів у звіті</div>' +
+    '<div><b>' + d.added.length + '</b>нових</div>' +
+    '<div><b>' + d.changed.length + '</b>зміниться</div>' +
+    '<div><b>' + d.missing.length + '</b>немає у звіті</div></div>';
+  html += '<div class="imp-box' + (bad.length ? ' imp-warn' : '') + '"><h3>' + (bad.length ? '⚠️ Кількість не збігається з «Всього»' : '✓ Кількість у групах збігається') + '</h3><ul>' +
+    R.groups.map(g => li(esc(g.name || '—') + ': ' + g.found + (g.expected != null ? ' з ' + g.expected + (g.expected === g.found ? ' ✓' : ' ⚠️') : ''))).join('') + '</ul></div>';
+  if (R.noStatus.length) html += '<div class="imp-box imp-warn"><h3>Без значка статусу (' + R.noStatus.length + ')</h3>' +
+    '<div class="muted">Статус буде порожній, текст піде в примітку: ' + esc(R.noStatus.join(', ')) + '</div></div>';
+  html += '<div class="imp-box">' +
+    list('Нові борти', d.added.map(r => li('<b>' + esc(r['Борт']) + '</b> · ' + esc(r['Тип'] || '') + (r[c.status] ? ' · ' + esc(r[c.status]) : ''))), d.added.length <= 15) +
+    list('Зміни', d.changed.map(x => li('<b>' + esc(x.rec['Борт']) + '</b>: ' + x.diffs.map(df => esc(df.f) + ' ' + esc(df.from) + ' → ' + esc(df.to)).join('; '))), false) +
+    (d.same.length ? '<div class="muted" style="padding:4px 0">Без змін: ' + d.same.length + '</div>' : '') + '</div>';
+  if (d.missing.length) {
+    html += '<div class="imp-box"><h3>Немає у звіті — що з ними зробити?</h3>' +
+      list('Список', d.missing.map(r => li('<b>' + esc(r[c.key]) + '</b> · ' + esc(r['Тип'] || '') + (r[c.status] ? ' · ' + esc(r[c.status]) : ''))), false) +
+      '<label class="imp-opt"><input type="radio" name="impMissing" value="keep" checked> Залишити без змін</label>' +
+      (opts.length ? '<label class="imp-opt"><input type="radio" name="impMissing" value="status"> Позначити статусом <select id="impMissingStatus">' +
+        opts.map(o => '<option' + (/списан/i.test(o) ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select></label>' : '') +
+      '<label class="imp-opt"><input type="radio" name="impMissing" value="delete"> Видалити з таблиці</label></div>';
+  }
+  html += '<div class="meta">Поля зі звіту (тип, статус, 📡, модифікація, БГ, локація, примітка) перезапишуться; «Склад» та інші колонки не зміняться.</div>';
+  document.getElementById('importPreview').innerHTML = html;
+}
+
+/** Свіжі дані з таблиці — перерахувати попередній перегляд, зберігши вибір для відсутніх бортів. */
+function refreshImportPreview() {
+  const r = document.querySelector('input[name="impMissing"]:checked'), sel = document.getElementById('impMissingStatus');
+  const choice = r ? r.value : 'keep', st = sel ? sel.value : null;
+  IMPORT.diff = importDiff(IMPORT.rows);
+  renderImportPreview();
+  const r2 = document.querySelector('input[name="impMissing"][value="' + choice + '"]'); if (r2) r2.checked = true;
+  const sel2 = document.getElementById('impMissingStatus'); if (sel2 && st) sel2.value = st;
+}
+
+async function applyImport() {
+  if (!IMPORT || !isAdmin()) return;
+  if (QUEUE.length) { toast('Спершу відправте невідправлені зміни (' + QUEUE.length + '), потім імпортуйте.', true); flush(); return; }
+  if (!navigator.onLine) { toast('Для імпорту потрібен інтернет', true); return; }
+  const r = document.querySelector('input[name="impMissing"]:checked');
+  let missing = r ? r.value : 'keep';
+  if (missing === 'status') missing = 'status:' + document.getElementById('impMissingStatus').value;
+  if (!IMPORT.id) IMPORT.id = uid();
+  importButtons('preview', true);
+  try {
+    const j = await api({ action: 'import', id: IMPORT.id, rows: IMPORT.rows, missing: missing });
+    OFFLINE = false; LAST_ERROR = '';
+    setServer(j.data); applyMe(j.me);
+    const sm = j.summary || {};
+    toast(sm.repeated ? 'Цей імпорт уже застосовано' : 'Імпорт: нових ' + sm.added + ', змінено ' + sm.changed +
+      (sm.deleted ? ', видалено ' + sm.deleted : '') + ', без змін ' + sm.unchanged);
+    IMPORT = null; document.getElementById('importText').value = '';
+    showList();
+  } catch (e) {
+    importButtons('preview');
+    toast(e.kind === 'network' ? 'Немає зв\'язку — імпорт не застосовано' : e.message, true);
+  }
 }
 
 start();
