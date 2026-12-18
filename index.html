@@ -286,6 +286,8 @@
 // SERVER — останні дані з таблиці (зберігаються на телефоні); QUEUE — зміни, ще не відправлені;
 // DATA — те, що бачить користувач (SERVER + QUEUE).
 // ===== АДРЕСА API =====
+// Вставте сюди адресу вебзастосунку Apps Script (закінчується на /exec). Тоді користувачам
+// не треба її вводити — лише код доступу. Поки тут заглушка, поле адреси показується при вході.
 const API_URL = 'https://script.google.com/macros/s/AKfycbz5bIdWQsbuklgpi7B7WDFRuv1Jt7dm1nlADJNtjxz7Il3vJ8h6-wwPAW7Eq_Wfa7ww/exec';
 const API_FIXED = /^https?:\/\/\S+\/exec$/.test(API_URL);
 // =======================
@@ -609,17 +611,25 @@ function filterFields() {
 function fval(r, f) { return String(r[f] == null ? '' : r[f]).trim(); }
 function matches(r, f) { const w = SEL[f], v = fval(r, f); return !w || (w === EMPTY ? !v : v === w); }
 /** Борти з урахуванням фільтрів за полями (skip — поле, яке не враховувати). */
-function baseRows(skip) { return DATA.rows.filter(r => Object.keys(SEL).every(f => f === skip || matches(r, f))); }
+function baseRows(skip) { return DATA.rows.filter(r => viewOk(r) && Object.keys(SEL).every(f => f === skip || matches(r, f))); }
+/** «Перегляд» бачить лише борти з VIEW_ONLY (за замовчуванням БГ = «НЕ БГ»). Таблиця й так віддає лише їх —
+ *  це запасна перевірка для старої збереженої копії даних. */
+function viewOnly() {
+  if (canEdit()) return null;
+  const v = DATA.config.viewOnly || { field: 'БГ', value: 'НЕ БГ' };
+  return DATA.fields.some(f => f.name === v.field) ? v : null;
+}
+function viewOk(r) { const v = viewOnly(); return !v || norm(r[v.field]) === norm(v.value); }
 function statusOk(r) { return !FILTER || (r[DATA.config.status] || '').trim() === FILTER; }
 function selLabel(v) { return v === EMPTY ? 'не вказано' : v; }
 
 function renderFilters() {
-  const fields = filterFields();
+  const fields = canEdit() ? filterFields() : [];          // «перегляд» — без фільтрів
   Object.keys(SEL).forEach(f => { if (fields.indexOf(f) === -1) delete SEL[f]; });
   const active = Object.keys(SEL);
 
   const btn = document.getElementById('filterBtn'), badge = document.getElementById('filterBadge');
-  btn.classList.remove('hidden');
+  btn.classList.toggle('hidden', !canEdit());
   btn.classList.toggle('on', active.length > 0);
   badge.textContent = active.length; badge.classList.toggle('hidden', !active.length);
 
@@ -628,6 +638,8 @@ function renderFilters() {
       esc(f) + ': ' + esc(selLabel(SEL[f])) + ' ✕</button>').join('') +
     (active.length > 1 ? '<button class="af plain" onclick="resetFieldFilters()">Скинути всі</button>' : '');
   af.classList.toggle('hidden', !active.length);
+  const vo = viewOnly();
+  if (vo) { af.innerHTML = '<span class="muted">Показано лише борти «' + esc(vo.value) + '»</span>'; af.classList.remove('hidden'); }
 
   if (MODE === 'batt') return;
   document.getElementById('drawerBody').innerHTML = viewHtml() + fields.map(f => {
@@ -703,7 +715,7 @@ function applyMe(me) {
   AUTH.role = me.role; AUTH.user = me.user; lsSet(LS_A, AUTH);
   if (was && was !== me.role) toast('Ваші права змінено: ' + ROLE_LABEL[me.role]);
   if (!canEdit() && SELECTING) exitSelect(); else renderListBar();
-  renderModeUi(); renderList();
+  renderModeUi(); renderFilters(); renderChips(); renderList();
 }
 
 // ----- дні в статусі -----
