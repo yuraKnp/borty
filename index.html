@@ -1610,6 +1610,7 @@ function importDiff(rows) {
     Object.keys(rec).forEach(f => {
       if (f === 'Борт' || !names[f]) return;
       const a = old[f], v = rec[f];
+      if ((c.importKeep || []).indexOf(f) !== -1 && String(a == null ? '' : a).trim() !== '') return;   // наявна примітка лишається
       const eq = names[f].checkbox ? isTrue(a) === (v === true) : String(a == null ? '' : a).trim() === String(v).trim();
       if (!eq) diffs.push({ f: f, from: names[f].checkbox ? (isTrue(a) ? 'так' : 'ні') : String(a || '—'), to: names[f].checkbox ? (v ? 'так' : 'ні') : String(v || '—') });
     });
@@ -1666,7 +1667,7 @@ function renderImportPreview() {
         opts.map(o => '<option' + (/списан/i.test(o) ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select></label>' : '') +
       '<label class="imp-opt"><input type="radio" name="impMissing" value="delete"> Видалити з таблиці</label></div>';
   }
-  html += '<div class="meta">Поля зі звіту (тип, статус, 📡, модифікація, БГ, локація, примітка) перезапишуться; «Склад» та інші колонки не зміняться.</div>';
+  html += '<div class="meta">Поля зі звіту (тип, статус, 📡, модифікація, БГ, локація) перезапишуться. Наявні примітки не зміняться — примітка зі звіту додається лише туди, де її ще немає. «Склад» та інші колонки не зміняться.</div>';
   document.getElementById('importPreview').innerHTML = html;
 }
 
