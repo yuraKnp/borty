@@ -696,6 +696,7 @@ function renderFilters() {
 
   const btn = document.getElementById('filterBtn'), badge = document.getElementById('filterBadge');
   btn.classList.toggle('hidden', !canEdit());
+  document.getElementById('scanBtn').classList.toggle('hidden', !canEdit());   // «перегляд» — без сканера
   btn.classList.toggle('on', active.length > 0);
   badge.textContent = active.length; badge.classList.toggle('hidden', !active.length);
 
@@ -1874,7 +1875,7 @@ const SCAN = { stream: null, running: false, busy: false, box: null, lastExact: 
 
 /** Тихо завантажити файли розпізнавання, щоб сканер працював без інтернету. */
 async function prefetchOcr() {
-  if (!navigator.onLine || !('caches' in window)) return;
+  if (!navigator.onLine || !('caches' in window) || !canEdit()) return;   // «перегляду» сканер не потрібен
   try {
     const c = await caches.open('borty-ocr-7.0.0');          // те саме сховище, що й у sw.js (OCR_CACHE)
     for (const f of OCR_FILES) { if (!(await c.match(ocrUrl(f)))) await c.add(ocrUrl(f)); }
@@ -1884,7 +1885,7 @@ async function prefetchOcr() {
 function boardKeys() { return DATA ? DATA.rows.map(r => String(r[DATA.config.key])) : []; }
 
 async function openScanner() {
-  if (!DATA) return;
+  if (!DATA || !canEdit()) return;
   document.getElementById('scanView').classList.remove('hidden');
   SCAN.lastExact = ''; SCAN.lastGuess = ''; SCAN.guessCount = 0;
   scanSheet('scanning');
