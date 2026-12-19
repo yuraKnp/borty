@@ -94,7 +94,7 @@
   .meta { font-size: 13px; color: var(--muted); margin: 4px 0 14px; }
   .empty { text-align: center; color: var(--muted); padding: 40px 10px; }
   .toast { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); max-width: 92%; padding: 10px 16px;
-           border-radius: 10px; font-size: 14px; z-index: 10; display: none; }
+           border-radius: 10px; font-size: 14px; z-index: 40; display: none; }
   .toast.show { display: block; } .toast.err { background: var(--bad); color: #fff; } .toast.okk { background: var(--primary); color: var(--on-primary); }
   .loader { text-align: center; padding: 60px 0; color: var(--muted); }
   .hidden { display: none !important; }
@@ -166,6 +166,24 @@
               font: inherit; font-size: 12px; padding: 4px 8px; cursor: pointer; white-space: nowrap; }
   .label-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
   .label-row label { margin-bottom: 0 !important; }
+  .scan-btn { flex: none; width: 48px; border: 1px solid var(--line); background: var(--card); color: var(--text);
+              border-radius: 10px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .scan { position: fixed; inset: 0; z-index: 30; background: #000; color: #fff; overflow: hidden; }
+  .scan video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .scan-frame { position: absolute; border: 3px solid #fff; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(0,0,0,.5); pointer-events: none; }
+  .scan-frame.hit { border-color: #8fd16a; }
+  .scan-top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; padding: calc(10px + env(safe-area-inset-top)) 10px 0; }
+  .scan-top button { width: 46px; height: 46px; border-radius: 50%; border: none; background: rgba(0,0,0,.55); color: #fff; font-size: 22px; cursor: pointer; }
+  .scan-top button.on { background: #f2c675; color: #000; }
+  .scan-hint { position: absolute; left: 12px; right: 12px; text-align: center; font-size: 15px; font-weight: 600;
+               text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+  .scan-sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bg); color: var(--text); border-radius: 16px 16px 0 0;
+                padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); max-height: 62vh; overflow-y: auto; }
+  .scan-sheet .row { display: flex; gap: 8px; margin-top: 10px; }
+  .scan-sheet .btn { padding: 12px 6px; font-size: 14px; white-space: nowrap; }
+  .scan-sheet h3 { margin: 0 0 8px; font-size: 17px; }
+  .scan-sheet .card { margin-bottom: 6px; }
+  .scan-sheet input { margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -188,6 +206,9 @@
   <div id="boardsPane">
   <div class="searchrow">
     <input id="search" type="search" placeholder="Пошук: номер, тип, локація…" oninput="renderList()">
+    <button id="scanBtn" class="scan-btn" onclick="openScanner()" aria-label="Сканувати номер">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>
+    </button>
     <button id="filterBtn" class="filter-btn hidden" onclick="openFilters()" aria-label="Фільтри">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"/></svg>
       <span id="filterBadge" class="fbadge hidden"></span>
@@ -303,6 +324,19 @@
 
 </div>
 
+<!-- СКАНЕР НОМЕРІВ -->
+<div id="scanView" class="scan hidden">
+  <video id="scanVideo" playsinline muted autoplay></video>
+  <div id="scanFrame" class="scan-frame"></div>
+  <div class="scan-top">
+    <button onclick="closeScanner()" aria-label="Закрити сканер">✕</button>
+    <button id="torchBtn" class="hidden" onclick="toggleTorch()" aria-label="Ліхтарик">🔦</button>
+  </div>
+  <div id="scanHint" class="scan-hint">Наведіть рамку на номер</div>
+  <div id="scanSheet" class="scan-sheet"></div>
+  <input id="scanFile" type="file" accept="image/*" capture="environment" class="hidden" onchange="scanPhoto(this)">
+</div>
+
 <!-- БІЧНА ПАНЕЛЬ ФІЛЬТРІВ -->
 <div id="drawerBack" class="drawer-back" onclick="closeFilters()"></div>
 <aside id="drawer" class="drawer" aria-hidden="true" aria-label="Фільтри">
@@ -367,6 +401,7 @@ function start() {
   if (AUTH && API_FIXED && AUTH.url !== API_URL) { AUTH.url = API_URL; lsSet(LS_A, AUTH); }   // адреса завжди з застосунку
   if (!AUTH) { showSetup(); return; }
   renderListBar();
+  setTimeout(prefetchOcr, 4000);
   const cached = lsGet(LS_D);
   if (cached) setServer(cached, true);
   else document.getElementById('list').innerHTML = '<div class="loader">Завантаження…</div>';
@@ -996,7 +1031,7 @@ function bulkDelete() {
   exitSelect(); showList(); flush();
 }
 
-function openForm(key, prefill) {
+function openForm(key, prefill, newKey) {
   const c = DATA.config;
   const rec = key ? DATA.rows.find(r => String(r[c.key]) === String(key)) : null;
   if (key && !rec) { toast('Борт не знайдено. Оновіть список.', true); return; }
@@ -1014,7 +1049,7 @@ function openForm(key, prefill) {
   if (ro) meta.push('Лише перегляд');
   document.getElementById('formMeta').innerHTML = meta.map(esc).join('<br>');
 
-  let html = fieldHtml({ name: c.key }, rec ? rec[c.key] : '', true, ro);
+  let html = fieldHtml({ name: c.key }, rec ? rec[c.key] : (newKey || ''), true, ro);
   DATA.fields.forEach(f => { html += fieldHtml(f, src ? src[f.name] : '', false, ro); });
   if (rec && !ro) html += '<button type="button" class="btn" style="width:100%;margin:4px 0 8px" onclick="createSimilar()">⧉ Створити схожий</button>';
   html += '<button type="submit" class="hidden"></button>';
@@ -1665,6 +1700,368 @@ async function applyImport() {
   } catch (e) {
     importButtons('preview');
     toast(e.kind === 'network' ? 'Немає зв\'язку — імпорт не застосовано' : e.message, true);
+  }
+}
+
+// OCR-CORE-START
+// ----- Сканер номерів: підготовка кадру, розпізнавання, пошук борту -----
+const OCR_FILES = ['ocr/tesseract.min.js', 'ocr/worker.min.js', 'ocr/tesseract-core-simd-lstm.wasm.js', 'ocr/eng.traineddata.gz'];
+const OCR_WHITELIST = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-./';
+let OCR_WORKER = null, OCR_LOADING = null;
+
+function ocrUrl(p) { return new URL(p, location.href).href; }
+function loadScriptOnce(src) {
+  return new Promise((ok, bad) => {
+    if (document.querySelector('script[data-src="' + src + '"]')) return ok();
+    const s = document.createElement('script'); s.src = src; s.dataset.src = src;
+    s.onload = ok; s.onerror = () => bad(new Error('Не вдалося завантажити ' + src)); document.head.appendChild(s);
+  });
+}
+async function getOcr(onStatus) {
+  if (OCR_WORKER) return OCR_WORKER;
+  if (!OCR_LOADING) OCR_LOADING = (async () => {
+    await loadScriptOnce(ocrUrl('ocr/tesseract.min.js'));
+    const w = await Tesseract.createWorker('eng', 1, {
+      workerPath: ocrUrl('ocr/worker.min.js'), corePath: ocrUrl('ocr/tesseract-core-simd-lstm.wasm.js'),
+      langPath: ocrUrl('ocr/'), workerBlobURL: false, gzip: true,
+      logger: m => { if (onStatus && m.status) onStatus(m.status, m.progress); },
+    });
+    await w.setParameters({ tessedit_char_whitelist: OCR_WHITELIST, tessedit_pageseg_mode: '7', user_defined_dpi: '300' });
+    OCR_WORKER = w; return w;
+  })().catch(e => { OCR_LOADING = null; throw e; });
+  return OCR_LOADING;
+}
+
+/** Розмиття «коробкою» через інтегральне зображення (швидко для будь-якого радіуса). */
+function boxBlur(src, W, H, r) {
+  const I = new Float64Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += src[y * W + x]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + row; } }
+  const out = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) { const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let x = 0; x < W; x++) { const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1);
+      const s = I[y1 * (W + 1) + x1] - I[y0 * (W + 1) + x1] - I[y1 * (W + 1) + x0] + I[y0 * (W + 1) + x0];
+      out[y * W + x] = s / ((x1 - x0) * (y1 - y0)); } }
+  return out;
+}
+
+/**
+ * Вирізати область кадру (у частках: x, y, w, h) і підготувати для розпізнавання:
+ * сірий → прибрати шум → вирівняти освітлення (відблиски, тіні) → текст темний на світлому.
+ * mode 'local' — з вирівнюванням освітлення, 'global' — простий контраст.
+ */
+function prepareCrop(src, sw, sh, box, targetH, mode, rot, pad) {
+  const sx = Math.round(sw * box.x), sy = Math.round(sh * box.y), cw = Math.round(sw * box.w), ch = Math.round(sh * box.h);
+  const scale = Math.min(2.5, (targetH || 220) / ch);
+  const W = Math.max(1, Math.round(cw * scale)), Hh = Math.max(1, Math.round(ch * scale));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = Hh;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  if (rot) {   // поворот навколо центру рамки — для номерів, написаних під кутом
+    g.translate(W / 2, Hh / 2); g.rotate(rot * Math.PI / 180); g.scale(scale, scale);
+    g.drawImage(src, -(sx + cw / 2), -(sy + ch / 2));
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  } else g.drawImage(src, sx, sy, cw, ch, 0, 0, W, Hh);
+  const img = g.getImageData(0, 0, W, Hh), d = img.data, n = W * Hh;
+  const gray = new Float32Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) gray[i] = (d[j] * 299 + d[j + 1] * 587 + d[j + 2] * 114) / 1000;
+  const smooth = boxBlur(gray, W, Hh, 1);
+  let v;
+  if (mode === 'global') v = smooth;
+  else {
+    const bg = boxBlur(smooth, W, Hh, Math.max(8, Math.round(Hh / 4)));
+    v = new Float32Array(n); for (let i = 0; i < n; i++) v[i] = smooth[i] - bg[i];
+  }
+  // знак тексту: що «виступає» сильніше — світле чи темне
+  let mean = 0; for (let i = 0; i < n; i++) mean += v[i]; mean /= n;
+  let sd = 0; for (let i = 0; i < n; i++) sd += (v[i] - mean) * (v[i] - mean); sd = Math.sqrt(sd / n) || 1;
+  let pos = 0, neg = 0; for (let i = 0; i < n; i++) { const z = (v[i] - mean) / sd; if (z > 1.5) pos += z; else if (z < -1.5) neg -= z; }
+  const lightText = pos > neg;
+  // контраст за перцентилями 1% і 99%
+  const sorted = Float32Array.from(v).sort();
+  const lo = sorted[Math.floor(n * 0.01)], hi = sorted[Math.floor(n * 0.99)], span = Math.max(1, hi - lo);
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    let x = (v[i] - lo) * 255 / span; x = x < 0 ? 0 : x > 255 ? 255 : x;
+    if (lightText) x = 255 - x;
+    d[j] = d[j + 1] = d[j + 2] = x; d[j + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  if (!pad) return cv;
+  // білі поля навколо: Tesseract погано читає текст, що торкається країв рамки
+  const pd = Math.round(Hh * 0.3), out = document.createElement('canvas');
+  out.width = W + pd * 2; out.height = Hh + pd * 2;
+  const og = out.getContext('2d'); og.fillStyle = '#fff'; og.fillRect(0, 0, out.width, out.height); og.drawImage(cv, pd, pd);
+  return out;
+}
+
+async function ocrCanvas(cv, psm) {
+  const w = await getOcr();
+  if (psm) await w.setParameters({ tessedit_pageseg_mode: String(psm) });
+  const r = await w.recognize(cv);
+  return { text: (r.data.text || '').trim(), conf: r.data.confidence || 0 };
+}
+
+/**
+ * Одна спроба розпізнати кадр: кілька проходів (вирівняне освітлення, простий контраст, поворот ±8°),
+ * поки не знайдеться відомий борт. Повертає { text, match }.
+ */
+async function scanFrame(src, sw, sh, box, keys) {
+  const passes = [['local', 0, false], ['local', 0, true], ['global', 0, false], ['global', 0, true], ['local', -8, false], ['local', 8, false], ['local', -8, true], ['local', 8, true]];
+  let texts = [], last = null;
+  for (const [mode, rot, pad] of passes) {
+    const r = await ocrCanvas(prepareCrop(src, sw, sh, box, 220, mode, rot, pad), 11);
+    if (r.text) texts.push(r.text);
+    last = matchBoards(texts.join('\n'), keys);
+    if (last.exact.length) break;
+  }
+  return { text: texts.join('\n'), match: last };
+}
+
+// --- пошук борту за розпізнаним текстом ---
+/** «Скелет» номера: літери, які OCR плутає з цифрами, зводимо до однієї форми. */
+function skel(s) {
+  return String(s || '').toUpperCase().replace(/[OQD]/g, '0').replace(/[IL|!T]/g, '1').replace(/S/g, '5').replace(/B/g, '8')
+    .replace(/Z/g, '2').replace(/G/g, '6').replace(/A/g, '4').replace(/[^A-Z0-9]/g, '');
+}
+function lev(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const m = a.length, n = b.length, d = [];
+  for (let i = 0; i <= m; i++) { d[i] = [i]; }
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[m][n];
+}
+/** Кандидати-номери з тексту OCR: окремі «слова» й рядки без пробілів. */
+function ocrTokens(text) {
+  const out = {};
+  String(text || '').toUpperCase().split(/\n+/).forEach(line => {
+    const words = line.split(/\s+/).map(w => w.replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g, '')).filter(Boolean);
+    words.forEach(w => { if (/\d/.test(w) && w.length >= 3) out[w] = 1; });
+    const joined = words.join(''); if (/\d{3}/.test(joined) && joined.length >= 4) out[joined] = 1;
+  });
+  return Object.keys(out).sort((a, b) => b.length - a.length);
+}
+/**
+ * keys — номери бортів. Повертає { exact: [ключі], near: [ключі], guess: 'найімовірніший номер' }.
+ */
+function matchBoards(text, keys) {
+  const toks = ocrTokens(text), tk = toks.map(skel).filter(s => s.length >= 3);
+  const ks = keys.map(k => ({ k: k, s: skel(k) })).filter(x => x.s.length >= 3);
+  const exact = [], near = [];
+  ks.forEach(x => {
+    if (tk.some(t => t === x.s || (x.s.length >= 5 && t.length > x.s.length && t.indexOf(x.s) !== -1))) exact.push(x.k);
+  });
+  if (!exact.length) {
+    const scored = [];
+    ks.forEach(x => {
+      let best = 9;
+      tk.forEach(t => {
+        if (x.s.length >= 5) best = Math.min(best, lev(t, x.s) + (x.s.length >= 10 ? -1 : 0));
+        const tail = (x.s.match(/\d{4,}$/) || [])[0];
+        if (tail && t === tail) best = Math.min(best, 1);         // на тарі лише кінцеві цифри
+      });
+      if (best <= 1) scored.push({ k: x.k, d: best });
+    });
+    scored.sort((a, b) => a.d - b.d).slice(0, 5).forEach(x => near.push(x.k));
+  }
+  const guess = (toks.find(t => (t.match(/\d/g) || []).length >= 4) || toks[0] || '').replace(/^[-./]+|[-./]+$/g, '');
+  return { exact: exact, near: near, guess: guess, tokens: toks };
+}
+// OCR-CORE-END
+
+// ----- екран сканера -----
+const SCAN = { stream: null, running: false, busy: false, box: null, lastExact: '', lastGuess: '', guessCount: 0, torch: false };
+
+/** Тихо завантажити файли розпізнавання, щоб сканер працював без інтернету. */
+async function prefetchOcr() {
+  if (!navigator.onLine || !('caches' in window)) return;
+  try {
+    const c = await caches.open('borty-ocr-7.0.0');          // те саме сховище, що й у sw.js (OCR_CACHE)
+    for (const f of OCR_FILES) { if (!(await c.match(ocrUrl(f)))) await c.add(ocrUrl(f)); }
+  } catch (e) { /* немає зв'язку — спробуємо наступного разу */ }
+}
+
+function boardKeys() { return DATA ? DATA.rows.map(r => String(r[DATA.config.key])) : []; }
+
+async function openScanner() {
+  if (!DATA) return;
+  document.getElementById('scanView').classList.remove('hidden');
+  SCAN.lastExact = ''; SCAN.lastGuess = ''; SCAN.guessCount = 0;
+  scanSheet('scanning');
+  setHint('Завантаження розпізнавання…');
+  layoutFrame();
+  getOcr((st, pr) => { if (/load/.test(st) && pr != null) setHint('Завантаження розпізнавання… ' + Math.round(pr * 100) + '%'); })
+    .then(() => { if (SCAN.running) setHint('Наведіть рамку на номер'); })
+    .catch(() => { setHint(''); scanSheet('error', 'Сканер ще не завантажений. Відкрийте його один раз з інтернетом — далі працюватиме й без нього.'); });
+  try {
+    SCAN.stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    const v = document.getElementById('scanVideo');
+    v.srcObject = SCAN.stream; await v.play().catch(() => {});
+    const track = SCAN.stream.getVideoTracks()[0], caps = track.getCapabilities ? track.getCapabilities() : {};
+    document.getElementById('torchBtn').classList.toggle('hidden', !caps.torch);
+    SCAN.running = true; layoutFrame(); scanLoop();
+  } catch (e) {
+    setHint('');
+    scanSheet('error', e && e.name === 'NotAllowedError'
+      ? 'Немає дозволу на камеру. Дозвольте доступ у налаштуваннях телефона або зробіть фото номера.'
+      : 'Камера недоступна. Зробіть фото номера або введіть його вручну.');
+  }
+}
+
+function closeScanner() {
+  SCAN.running = false;
+  if (SCAN.stream) { SCAN.stream.getTracks().forEach(t => t.stop()); SCAN.stream = null; }
+  SCAN.torch = false; document.getElementById('torchBtn').classList.remove('on');
+  document.getElementById('scanVideo').srcObject = null;
+  document.getElementById('scanView').classList.add('hidden');
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && SCAN.stream) closeScanner(); });
+window.addEventListener('resize', () => { if (!document.getElementById('scanView').classList.contains('hidden')) layoutFrame(); });
+
+async function toggleTorch() {
+  if (!SCAN.stream) return;
+  SCAN.torch = !SCAN.torch;
+  try { await SCAN.stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: SCAN.torch }] }); } catch (e) { SCAN.torch = false; }
+  document.getElementById('torchBtn').classList.toggle('on', SCAN.torch);
+}
+
+function setHint(t) { document.getElementById('scanHint').textContent = t; }
+
+/** Рамка на екрані і відповідна їй область кадру камери (з урахуванням обрізання object-fit: cover). */
+function layoutFrame() {
+  const view = document.getElementById('scanView'), fr = document.getElementById('scanFrame'), hint = document.getElementById('scanHint');
+  const cw = view.clientWidth, ch = view.clientHeight;
+  const fw = Math.min(cw * 0.86, 520), fh = Math.max(90, fw / 3.2), fx = (cw - fw) / 2, fy = ch * 0.30 - fh / 2;
+  Object.assign(fr.style, { left: fx + 'px', top: fy + 'px', width: fw + 'px', height: fh + 'px' });
+  hint.style.top = (fy - 34) + 'px';
+  const v = document.getElementById('scanVideo'), vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !vh) { SCAN.box = null; return; }
+  const sc = Math.max(cw / vw, ch / vh), visW = cw / sc, visH = ch / sc, offX = (vw - visW) / 2, offY = (vh - visH) / 2;
+  // Розпізнаємо трохи ширше за рамку: номер часто вписують упритул і краї цифр виходять за неї
+  const bx = (offX + fx / sc) / vw, by = (offY + fy / sc) / vh, bw = (fw / sc) / vw, bh = (fh / sc) / vh;
+  const x0 = Math.max(0, bx - bw * 0.07), y0 = Math.max(0, by - bh * 0.15);
+  SCAN.box = { x: x0, y: y0, w: Math.min(1, bx + bw * 1.07) - x0, h: Math.min(1, by + bh * 1.15) - y0 };
+}
+
+async function scanLoop() {
+  const v = document.getElementById('scanVideo');
+  while (SCAN.running) {
+    if (!OCR_WORKER || v.readyState < 2 || !v.videoWidth) { await new Promise(r => setTimeout(r, 300)); continue; }
+    if (!SCAN.box) layoutFrame();
+    if (!SCAN.box) { await new Promise(r => setTimeout(r, 200)); continue; }
+    let r;
+    try { r = await scanFrame(v, v.videoWidth, v.videoHeight, SCAN.box, boardKeys()); } catch (e) { await new Promise(r => setTimeout(r, 500)); continue; }
+    if (!SCAN.running) break;
+    const m = r.match, ex = m.exact.slice().sort().join('|');
+    if (ex) {
+      document.getElementById('scanFrame').classList.add('hit');
+      if (ex === SCAN.lastExact) { showScanResult(m, m.exact[0]); break; }   // той самий результат двічі поспіль
+      SCAN.lastExact = ex;
+    } else {
+      document.getElementById('scanFrame').classList.remove('hit');
+      SCAN.lastExact = '';
+      if (m.guess && (m.guess.match(/\d/g) || []).length >= 4) {
+        SCAN.guessCount = m.guess === SCAN.lastGuess ? SCAN.guessCount + 1 : 1; SCAN.lastGuess = m.guess;
+        setHint('Бачу: ' + m.guess + (m.near.length ? '  (схоже на ' + m.near[0] + ')' : ''));
+        if (SCAN.guessCount >= 2) scanSheet('guess', m);
+      } else setHint('Наведіть рамку на номер');
+    }
+    await new Promise(r => setTimeout(r, 150));
+  }
+}
+
+function showScanResult(m, typed) {
+  SCAN.running = false;
+  document.getElementById('scanFrame').classList.remove('hit');
+  if (m.exact.length) { setHint(''); scanSheet(m.exact.length === 1 ? 'found' : 'many', m); return; }
+  setHint(''); scanSheet('notfound', m, typed);
+}
+
+function resumeScan() {
+  SCAN.lastExact = ''; SCAN.lastGuess = ''; SCAN.guessCount = 0;
+  if (!SCAN.stream) { openScanner(); return; }
+  SCAN.running = true; scanSheet('scanning'); setHint('Наведіть рамку на номер'); scanLoop();
+}
+
+/** Пошук за текстом, введеним або вибраним вручну. */
+function scanLookup(text) {
+  text = String(text || '').trim();
+  if (!text) { toast('Введіть номер', true); return; }
+  const m = matchBoards(text, boardKeys());
+  if (!m.guess) m.guess = text.toUpperCase();
+  showScanResult(m, text);
+}
+
+async function scanPhoto(input) {
+  const file = input.files && input.files[0]; input.value = '';
+  if (!file) return;
+  SCAN.running = false;
+  setHint('Розпізнаю фото…'); scanSheet('busy');
+  try {
+    const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = URL.createObjectURL(file); });
+    await getOcr();
+    const keys = boardKeys(), w = img.naturalWidth, h = img.naturalHeight;
+    // спершу центральна смуга (як рамка), потім усе фото
+    let r = await scanFrame(img, w, h, { x: 0.05, y: 0.3, w: 0.9, h: 0.4 }, keys);
+    if (!r.match.exact.length) {
+      const full = await ocrCanvas(prepareCrop(img, w, h, { x: 0, y: 0, w: 1, h: 1 }, Math.min(900, h), 'local'), 11);
+      const m2 = matchBoards(r.text + '\n' + full.text, keys);
+      r = { match: m2 };
+    }
+    URL.revokeObjectURL(img.src);
+    showScanResult(r.match, r.match.guess);
+  } catch (e) {
+    setHint(''); scanSheet('error', 'Не вдалося розпізнати фото. Спробуйте ще раз або введіть номер вручну.');
+  }
+}
+
+function scanOpen(k) { closeScanner(); openForm(k); }
+function scanAdd() {
+  const k = document.getElementById('scanNum').value.trim();
+  if (!k) { toast('Вкажіть номер', true); return; }
+  if (DATA.rows.some(r => norm(r[DATA.config.key]) === norm(k))) { scanLookup(k); return; }
+  closeScanner(); openForm(null, null, k);
+}
+
+function scanCardHtml(k) {
+  const r = DATA.rows.find(x => String(x[DATA.config.key]) === String(k));
+  return r ? cardHtml(r).replace('onclick="cardClick(this.dataset.k)"', 'onclick="scanOpen(this.dataset.k)"').replace(/<button class="copy-btn"[^>]*>[^<]*<\/button>/, '') : '';
+}
+
+function scanSheet(state, m, typed) {
+  const el = document.getElementById('scanSheet');
+  const tools = '<div class="row"><button class="btn" onclick="document.getElementById(\'scanFile\').click()">📷 Фото</button>' +
+    '<button class="btn" onclick="scanSheet(\'manual\')">⌨ Ввести вручну</button></div>';
+  const again = '<button class="btn" onclick="resumeScan()">↻ Сканувати ще</button>';
+  if (state === 'scanning') {
+    el.innerHTML = '<div class="muted">Наблизьте телефон так, щоб номер заповнив рамку. Сканування автоматичне.</div>' + tools;
+  } else if (state === 'busy') {
+    el.innerHTML = '<div class="muted">Розпізнаю…</div>';
+  } else if (state === 'error') {
+    el.innerHTML = '<div style="color:var(--bad);font-weight:600">' + esc(m) + '</div>' + tools;
+  } else if (state === 'guess') {
+    el.innerHTML = (m.near.length ? '<div class="muted">Схоже на:</div>' + m.near.slice(0, 3).map(scanCardHtml).join('') : '') +
+      '<div class="muted" style="margin-top:6px">Розпізнано: <b>' + esc(m.guess) + '</b> — такого борту немає</div>' +
+      '<div class="row"><button class="btn" onclick="scanLookup(\'' + esc(m.guess).replace(/'/g, '') + '\')">Це новий номер</button></div>' + tools;
+  } else if (state === 'manual') {
+    SCAN.running = false;
+    el.innerHTML = '<h3>Номер борту</h3><input id="scanNum" autocomplete="off" autocapitalize="characters" placeholder="32063" onkeydown="if(event.key===\'Enter\')scanLookup(this.value)">' +
+      '<div class="row"><button class="btn" onclick="resumeScan()">← Камера</button><button class="btn primary" onclick="scanLookup(document.getElementById(\'scanNum\').value)">Шукати</button></div>';
+    setTimeout(() => { const f = document.getElementById('scanNum'); if (f) f.focus(); }, 50);
+  } else if (state === 'found') {
+    el.innerHTML = '<h3>✓ Знайдено</h3>' + scanCardHtml(m.exact[0]) +
+      '<div class="row">' + again + '<button class="btn primary" onclick="scanOpen(\'' + esc(m.exact[0]).replace(/'/g, '') + '\')">Відкрити картку</button></div>';
+  } else if (state === 'many') {
+    el.innerHTML = '<h3>Знайдено кілька бортів</h3>' + m.exact.map(scanCardHtml).join('') + '<div class="row">' + again + '</div>';
+  } else if (state === 'notfound') {
+    const num = (typed || m.guess || '').toUpperCase();
+    el.innerHTML = '<h3>Борт «' + esc(num) + '» не знайдено</h3>' +
+      (m.near.length ? '<div class="muted">Можливо, це:</div>' + m.near.slice(0, 3).map(scanCardHtml).join('') : '') +
+      (canEdit() ? '<div class="muted" style="margin-top:8px">Перевірте номер і додайте новий борт:</div>' +
+        '<input id="scanNum" value="' + esc(num) + '" autocomplete="off" autocapitalize="characters">' +
+        '<div class="row">' + again + '<button class="btn primary" onclick="scanAdd()">＋ Додати борт</button></div>'
+        : '<div class="muted">' + (viewOnly() ? 'Серед доступних вам бортів його немає.' : '') + '</div><div class="row">' + again + '</div>');
   }
 }
 
