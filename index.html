@@ -1709,6 +1709,12 @@ async function applyImport() {
 const OCR_FILES = ['ocr/tesseract.min.js', 'ocr/worker.min.js', 'ocr/tesseract-core-simd-lstm.wasm.js', 'ocr/eng.traineddata.gz'];
 const OCR_WHITELIST = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-./';
 let OCR_WORKER = null, OCR_LOADING = null;
+// Скільки паралельних потоків розпізнавання: на телефонах з 6+ ядрами — 2 (швидше вдвічі), інакше 1
+const OCR_THREADS = (navigator.hardwareConcurrency || 2) >= 6 ? 2 : 1;
+// Варіанти обробки кадру. Камера дає багато кадрів, тож кожен кадр — 1–2 варіанти, а наступний кадр — інші:
+// [освітлення, поворот°, білі поля, висота зображення]
+const OCR_PASSES = [['local', 0, false, 160], ['local', 0, true, 130], ['global', 0, false, 130], ['global', 0, true, 160],
+                    ['local', -8, false, 160], ['local', 8, false, 130], ['local', -8, true, 130], ['local', 8, true, 160]];
 
 function ocrUrl(p) { return new URL(p, location.href).href; }
 function loadScriptOnce(src) {
@@ -1722,13 +1728,17 @@ async function getOcr(onStatus) {
   if (OCR_WORKER) return OCR_WORKER;
   if (!OCR_LOADING) OCR_LOADING = (async () => {
     await loadScriptOnce(ocrUrl('ocr/tesseract.min.js'));
-    const w = await Tesseract.createWorker('eng', 1, {
-      workerPath: ocrUrl('ocr/worker.min.js'), corePath: ocrUrl('ocr/tesseract-core-simd-lstm.wasm.js'),
-      langPath: ocrUrl('ocr/'), workerBlobURL: false, gzip: true,
-      logger: m => { if (onStatus && m.status) onStatus(m.status, m.progress); },
-    });
-    await w.setParameters({ tessedit_char_whitelist: OCR_WHITELIST, tessedit_pageseg_mode: '7', user_defined_dpi: '300' });
-    OCR_WORKER = w; return w;
+    const sch = Tesseract.createScheduler();
+    for (let i = 0; i < OCR_THREADS; i++) {
+      const w = await Tesseract.createWorker('eng', 1, {
+        workerPath: ocrUrl('ocr/worker.min.js'), corePath: ocrUrl('ocr/tesseract-core-simd-lstm.wasm.js'),
+        langPath: ocrUrl('ocr/'), workerBlobURL: false, gzip: true,
+        logger: m => { if (onStatus && m.status && i === 0) onStatus(m.status, m.progress); },
+      });
+      await w.setParameters({ tessedit_char_whitelist: OCR_WHITELIST, tessedit_pageseg_mode: '11', user_defined_dpi: '300' });
+      sch.addWorker(w);
+    }
+    OCR_WORKER = sch; return sch;
   })().catch(e => { OCR_LOADING = null; throw e; });
   return OCR_LOADING;
 }
@@ -1794,22 +1804,28 @@ function prepareCrop(src, sw, sh, box, targetH, mode, rot, pad) {
   return out;
 }
 
-async function ocrCanvas(cv, psm) {
-  const w = await getOcr();
-  if (psm) await w.setParameters({ tessedit_pageseg_mode: String(psm) });
-  const r = await w.recognize(cv);
+async function ocrCanvas(cv) {
+  const sch = await getOcr();
+  const r = await sch.addJob('recognize', cv);
   return { text: (r.data.text || '').trim(), conf: r.data.confidence || 0 };
 }
 
 /**
- * Одна спроба розпізнати кадр: кілька проходів (вирівняне освітлення, простий контраст, поворот ±8°),
- * поки не знайдеться відомий борт. Повертає { text, match }.
+ * Розпізнати кадр і знайти борт.
+ * frameNo задано (камера) — лише 1–2 варіанти обробки для цього кадру (паралельно), наступний кадр візьме інші.
+ * frameNo не задано (фото) — усі варіанти по черзі, поки не знайдеться борт.
  */
-async function scanFrame(src, sw, sh, box, keys) {
-  const passes = [['local', 0, false], ['local', 0, true], ['global', 0, false], ['global', 0, true], ['local', -8, false], ['local', 8, false], ['local', -8, true], ['local', 8, true]];
-  let texts = [], last = null;
-  for (const [mode, rot, pad] of passes) {
-    const r = await ocrCanvas(prepareCrop(src, sw, sh, box, 220, mode, rot, pad), 11);
+async function scanFrame(src, sw, sh, box, keys, frameNo) {
+  const crop = p => prepareCrop(src, sw, sh, box, p[3], p[0], p[1], p[2]);
+  if (frameNo != null) {
+    const batch = [];
+    for (let k = 0; k < OCR_THREADS; k++) batch.push(OCR_PASSES[(frameNo * OCR_THREADS + k) % OCR_PASSES.length]);
+    const texts = (await Promise.all(batch.map(p => ocrCanvas(crop(p))))).map(r => r.text).filter(Boolean);
+    return { text: texts.join('\n'), match: matchBoards(texts.join('\n'), keys) };
+  }
+  let texts = [], last = matchBoards('', keys);
+  for (const p of OCR_PASSES) {
+    const r = await ocrCanvas(crop([p[0], p[1], p[2], 220]));   // фото: якість важливіша за швидкість
     if (r.text) texts.push(r.text);
     last = matchBoards(texts.join('\n'), keys);
     if (last.exact.length) break;
@@ -1871,7 +1887,7 @@ function matchBoards(text, keys) {
 // OCR-CORE-END
 
 // ----- екран сканера -----
-const SCAN = { stream: null, running: false, busy: false, box: null, lastExact: '', lastGuess: '', guessCount: 0, torch: false };
+const SCAN = { stream: null, running: false, busy: false, box: null, lastGuess: '', guesses: [], frame: 0, torch: false };
 
 /** Тихо завантажити файли розпізнавання, щоб сканер працював без інтернету. */
 async function prefetchOcr() {
@@ -1880,6 +1896,15 @@ async function prefetchOcr() {
     const c = await caches.open('borty-ocr-7.0.0');          // те саме сховище, що й у sw.js (OCR_CACHE)
     for (const f of OCR_FILES) { if (!(await c.match(ocrUrl(f)))) await c.add(ocrUrl(f)); }
   } catch (e) { /* немає зв'язку — спробуємо наступного разу */ }
+  warmOcr();
+}
+
+/** Якщо сканером уже користувались — заздалегідь підготувати розпізнавання у фоні, щоб перший кадр не чекав. */
+function warmOcr() {
+  if (!canEdit() || OCR_WORKER || OCR_LOADING) return;
+  try { if (!localStorage.getItem('borty_scan_used')) return; } catch (e) { return; }
+  const go = () => getOcr().catch(() => {});
+  if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 5000 }); else setTimeout(go, 1000);
 }
 
 function boardKeys() { return DATA ? DATA.rows.map(r => String(r[DATA.config.key])) : []; }
@@ -1887,7 +1912,8 @@ function boardKeys() { return DATA ? DATA.rows.map(r => String(r[DATA.config.key
 async function openScanner() {
   if (!DATA || !canEdit()) return;
   document.getElementById('scanView').classList.remove('hidden');
-  SCAN.lastExact = ''; SCAN.lastGuess = ''; SCAN.guessCount = 0;
+  try { localStorage.setItem('borty_scan_used', '1'); } catch (e) {}
+  SCAN.guesses = []; SCAN.frame = 0;
   scanSheet('scanning');
   setHint('Завантаження розпізнавання…');
   layoutFrame();
@@ -1952,23 +1978,21 @@ async function scanLoop() {
     if (!SCAN.box) layoutFrame();
     if (!SCAN.box) { await new Promise(r => setTimeout(r, 200)); continue; }
     let r;
-    try { r = await scanFrame(v, v.videoWidth, v.videoHeight, SCAN.box, boardKeys()); } catch (e) { await new Promise(r => setTimeout(r, 500)); continue; }
+    // кожен кадр — інший варіант обробки (освітлення, поворот, розмір), тож кадри доповнюють один одного
+    try { r = await scanFrame(v, v.videoWidth, v.videoHeight, SCAN.box, boardKeys(), SCAN.frame++); } catch (e) { await new Promise(r => setTimeout(r, 500)); continue; }
     if (!SCAN.running) break;
-    const m = r.match, ex = m.exact.slice().sort().join('|');
-    if (ex) {
+    const m = r.match;
+    if (m.exact.length) {                      // точний збіг з номером у базі — показуємо одразу
       document.getElementById('scanFrame').classList.add('hit');
-      if (ex === SCAN.lastExact) { showScanResult(m, m.exact[0]); break; }   // той самий результат двічі поспіль
-      SCAN.lastExact = ex;
-    } else {
-      document.getElementById('scanFrame').classList.remove('hit');
-      SCAN.lastExact = '';
-      if (m.guess && (m.guess.match(/\d/g) || []).length >= 4) {
-        SCAN.guessCount = m.guess === SCAN.lastGuess ? SCAN.guessCount + 1 : 1; SCAN.lastGuess = m.guess;
-        setHint('Бачу: ' + m.guess + (m.near.length ? '  (схоже на ' + m.near[0] + ')' : ''));
-        if (SCAN.guessCount >= 2) scanSheet('guess', m);
-      } else setHint('Наведіть рамку на номер');
+      showScanResult(m, m.exact[0]); break;
     }
-    await new Promise(r => setTimeout(r, 150));
+    SCAN.guesses = SCAN.guesses.concat(m.guess && (m.guess.match(/\d/g) || []).length >= 4 ? [m.guess] : ['']).slice(-4);
+    if (m.guess && (m.guess.match(/\d/g) || []).length >= 4) {
+      setHint('Бачу: ' + m.guess + (m.near.length ? '  (схоже на ' + m.near[0] + ')' : ''));
+      // нового номера немає в базі — пропонуємо, коли той самий номер прочитано двічі за останні 4 кадри
+      if (SCAN.guesses.filter(g => g === m.guess).length >= 2) scanSheet('guess', m);
+    } else setHint('Наведіть рамку на номер');
+    await new Promise(r => setTimeout(r, 30));   // дати браузеру оновити екран
   }
 }
 
@@ -1980,7 +2004,7 @@ function showScanResult(m, typed) {
 }
 
 function resumeScan() {
-  SCAN.lastExact = ''; SCAN.lastGuess = ''; SCAN.guessCount = 0;
+  SCAN.guesses = []; SCAN.frame = 0;
   if (!SCAN.stream) { openScanner(); return; }
   SCAN.running = true; scanSheet('scanning'); setHint('Наведіть рамку на номер'); scanLoop();
 }
