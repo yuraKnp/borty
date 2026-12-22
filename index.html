@@ -288,8 +288,12 @@
     <button class="icon-btn" onclick="showList()" aria-label="Назад">←</button>
     <h1>Імпорт зі звіту</h1>
   </header>
-  <div class="meta">Вставте текст звіту («Станом на: …»). Спершу буде попередній перегляд — таблиця зміниться лише після «Застосувати».</div>
-  <textarea id="importText" spellcheck="false" style="min-height:30vh;font-size:14px" placeholder="Станом на: 18.12.2026&#10;&#10;БПЛА NEMESIS 3.5&#10;Всього бортів: 31&#10;&#10;32040 ✅📡БГ&#10;…"></textarea>
+  <div id="importSeg" class="seg">
+    <button type="button" data-m="report" class="on" onclick="setImportMode('report')">Звіт</button>
+    <button type="button" data-m="flight" onclick="setImportMode('flight')">Обліт</button>
+  </div>
+  <div class="meta" id="importHint"></div>
+  <textarea id="importText" spellcheck="false" style="min-height:30vh;font-size:14px" oninput="autoImportMode()"></textarea>
   <div id="importPreview"></div>
   <div class="bottom"><div class="bottom-inner" id="importButtons"></div></div>
 </div>
@@ -1572,7 +1576,75 @@ function parseReport(text, ctx) {
 }
 // PARSER-END
 
-let IMPORT = null;   // { rows, groups, noStatus, diff }
+// FLIGHT-PARSER-START
+/**
+ * Розбирає повідомлення після обльоту:
+ *   БПЛА NEMESIS-К … 7шт. :
+ *   70669 НЕ БГ
+ *   70676 БГ
+ * БГ → справний, НЕ БГ → несправний. Повертає { rows: [{ Борт, Тип, Статус, БГ }], groups, unknown, dups }.
+ * «Тип» — із заголовка групи; застосовується лише до нових бортів.
+ */
+function parseFlight(text, ctx) {
+  const plain = x => String(x || '').replace(/[^\p{L}\s]/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const pick = (want, fb) => (ctx.statusOptions || []).find(o => plain(o) === want) || fb;
+  const OK = pick('справний', '✅ справний'), BAD = pick('несправний', '❌ несправний');
+  const lines = String(text || '').split(/\r?\n/).map(l => l.replace(/\uFE0F/g, '').trim());
+  const rows = [], groups = [], unknown = [], dups = [], seen = {};
+  let typ = '', group = null;
+  const boardRe = /^[-•*·]?\s*([A-Za-zА-Яа-яІіЇїЄє]*[\w.\/-]*\d{3,}[\w.\/-]*)\s*[-–—:]?\s*(.*)$/u;
+  for (const line of lines) {
+    if (!line || /^Станом/i.test(line)) continue;
+    const m = boardRe.exec(line);
+    const looksHeader = !m || /шт/i.test(line) || /:\s*$/.test(line) || /^(БПЛА|NEM|HEAVY|PERUN)/i.test(line) && !/^\S*\d{4}/.test(line);
+    if (looksHeader && !(m && /^(НЕ\s*БГ|БГ)(?![\p{L}])/iu.test(m[2]))) {
+      const n = (line.match(/(\d+)\s*шт/i) || [])[1];
+      typ = line.replace(/\d+\s*шт\.?/i, '').replace(/[:.\s]+$/, '').replace(/\s+/g, ' ').trim();
+      group = { name: typ, expected: n ? +n : null, found: 0 }; groups.push(group);
+      continue;
+    }
+    const id = m[1], rest = m[2].trim();
+    let bg = '';
+    if (/^НЕ\s*БГ(?![\p{L}])/iu.test(rest)) bg = 'НЕ БГ';
+    else if (/^БГ(?![\p{L}])/iu.test(rest)) bg = 'БГ';
+    if (!bg) { unknown.push(line); continue; }
+    if (!group) { group = { name: typ, expected: null, found: 0 }; groups.push(group); }
+    group.found++;
+    const k = id.toLowerCase();
+    if (seen[k]) { dups.push(id); rows[seen[k] - 1] = null; }   // повтор — береться останній рядок
+    rows.push({ 'Борт': id, 'Тип': typ, 'Статус': bg === 'БГ' ? OK : BAD, 'БГ': bg });
+    seen[k] = rows.length;
+  }
+  return { rows: rows.filter(Boolean), groups: groups, unknown: unknown, dups: dups };
+}
+// FLIGHT-PARSER-END
+
+let IMPORT = null;   // { rows, groups, noStatus, diff, mode }
+let IMPORT_MODE = 'report';
+const IMPORT_HINTS = {
+  report: 'Вставте текст звіту («Станом на: …»). Спершу буде попередній перегляд — таблиця зміниться лише після «Застосувати».',
+  flight: 'Вставте повідомлення після обльоту: рядки «номер БГ» або «номер НЕ БГ». БГ → справний, НЕ БГ → несправний. Інші борти й поля не змінюються.',
+};
+const IMPORT_PH = {
+  report: 'Станом на: 18.12.2026\n\nБПЛА NEMESIS 3.5\nВсього бортів: 31\n\n32040 ✅📡БГ\n…',
+  flight: 'БПЛА NEMESIS-К … 7шт. :\n\n70669 НЕ БГ\n70676 БГ\n…',
+};
+function setImportMode(m) {
+  if (IMPORT) editImport();
+  IMPORT_MODE = m;
+  document.querySelectorAll('#importSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  document.getElementById('importHint').textContent = IMPORT_HINTS[m];
+  document.getElementById('importText').placeholder = IMPORT_PH[m];
+}
+/** Вставили повідомлення обльоту, а вибрано «Звіт» (чи навпаки) — перемкнути самому. */
+function autoImportMode() {
+  const t = document.getElementById('importText').value;
+  const lines = t.split(/\r?\n/).map(l => l.trim()).filter(l => /\d{4}/.test(l) && !/шт/i.test(l));
+  if (lines.length < 2) return;
+  const flight = lines.filter(l => /^\S+\s*[-–—:]?\s*(НЕ\s*БГ|БГ)\s*$/iu.test(l)).length / lines.length >= 0.8 && !/Станом на|Всього/i.test(t);
+  const m = flight ? 'flight' : (/Станом на|Всього/i.test(t) ? 'report' : IMPORT_MODE);
+  if (m !== IMPORT_MODE) setImportMode(m);
+}
 
 function openImport() {
   if (!isAdmin() || !SERVER) return;
@@ -1581,6 +1653,7 @@ function openImport() {
   document.getElementById('importPreview').innerHTML = '';
   document.getElementById('importText').disabled = false;
   IMPORT = null; importButtons('edit');
+  document.querySelectorAll('#importSeg button').forEach(b => b.disabled = false); setImportMode(IMPORT_MODE);
   document.getElementById('app').scrollTop = 0;
 }
 
@@ -1592,6 +1665,7 @@ function importButtons(mode, busy) {
 }
 function editImport() {
   IMPORT = null; document.getElementById('importPreview').innerHTML = '';
+  document.querySelectorAll('#importSeg button').forEach(b => b.disabled = false);
   document.getElementById('importText').disabled = false; importButtons('edit');
 }
 
@@ -1621,6 +1695,7 @@ function importDiff(rows) {
 }
 
 function previewImport() {
+  if (IMPORT_MODE === 'flight') return previewFlight();
   const text = document.getElementById('importText').value;
   const st = SERVER.fields.find(f => f.name === SERVER.config.status);
   const locF = SERVER.fields.find(f => f.name === 'Локація');
@@ -1633,9 +1708,11 @@ function previewImport() {
   const have = {}; SERVER.fields.forEach(f => { have[f.name] = 1; });
   res.rows = res.rows.map(r => { const o = { 'Борт': r['Борт'] }; Object.keys(r).forEach(k => { if (have[k]) o[k] = r[k]; }); return o; });
   res.diff = importDiff(res.rows);
+  res.mode = 'report';
   IMPORT = res;
   renderImportPreview();
   document.getElementById('importText').disabled = true;
+  document.querySelectorAll('#importSeg button').forEach(b => b.disabled = true);
   importButtons('preview');
   document.getElementById('importPreview').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -1671,8 +1748,69 @@ function renderImportPreview() {
   document.getElementById('importPreview').innerHTML = html;
 }
 
+// ----- обліт -----
+function previewFlight() {
+  const st = SERVER.fields.find(f => f.name === SERVER.config.status);
+  const res = parseFlight(document.getElementById('importText').value, { statusOptions: (st && st.options) || [] });
+  if (!res.rows.length) { toast('Не знайдено жодного рядка «номер БГ / НЕ БГ». Перевірте текст.', true); return; }
+  res.mode = 'flight';
+  IMPORT = res; flightDiff();
+  renderFlightPreview();
+  document.getElementById('importText').disabled = true;
+  document.querySelectorAll('#importSeg button').forEach(b => b.disabled = true);
+  importButtons('preview');
+  document.getElementById('importPreview').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+/** Обліт змінює лише «Статус» і «БГ» наявних бортів; «Тип» із заголовка — тільки для нових. */
+function flightDiff() {
+  const c = SERVER.config, byKey = {};
+  SERVER.rows.forEach(r => { byKey[norm(r[c.key])] = r; });
+  const existing = [], fresh = [];
+  IMPORT.rows.forEach(r => (byKey[norm(r['Борт'])] ? existing : fresh).push(r));
+  const d = importDiff(existing.map(r => ({ 'Борт': r['Борт'], [c.status]: r['Статус'], 'БГ': r['БГ'] })));
+  d.added = fresh;
+  IMPORT.diff = d;
+}
+function renderFlightPreview() {
+  const R = IMPORT, d = R.diff, c = SERVER.config;
+  const li = x => '<li>' + x + '</li>';
+  const list = (title, items, open) => items.length ? '<details' + (open ? ' open' : '') + '><summary>' + title + ' (' + items.length + ')</summary><ul>' + items.join('') + '</ul></details>' : '';
+  const bad = R.groups.filter(g => g.expected != null && g.expected !== g.found);
+  const bgN = R.rows.filter(r => r['БГ'] === 'БГ').length;
+  let html = '<div class="imp-sum">' +
+    '<div><b>' + R.rows.length + '</b>у повідомленні</div>' +
+    '<div><b>' + d.changed.length + '</b>зміниться</div>' +
+    '<div><b>' + d.same.length + '</b>без змін</div>' +
+    '<div><b>' + d.added.length + '</b>немає в таблиці</div></div>';
+  html += '<div class="imp-box">✅ БГ → справний: <b>' + bgN + '</b> &nbsp; ❌ НЕ БГ → несправний: <b>' + (R.rows.length - bgN) + '</b></div>';
+  if (R.groups.some(g => g.expected != null))
+    html += '<div class="imp-box' + (bad.length ? ' imp-warn' : '') + '"><h3>' + (bad.length ? '⚠️ Кількість не збігається з «…шт»' : '✓ Кількість збігається') + '</h3><ul>' +
+      R.groups.map(g => li(esc(g.name || '—') + ': ' + g.found + (g.expected != null ? ' з ' + g.expected + (g.expected === g.found ? ' ✓' : ' ⚠️') : ''))).join('') + '</ul></div>';
+  if (R.unknown.length) html += '<div class="imp-box imp-warn"><h3>Не розпізнано (' + R.unknown.length + ')</h3>' +
+    '<div class="muted">Немає «БГ» чи «НЕ БГ» — ці рядки пропущено: ' + esc(R.unknown.join('; ')) + '</div></div>';
+  if (R.dups.length) html += '<div class="imp-box imp-warn"><h3>Повторюються (' + R.dups.length + ')</h3>' +
+    '<div class="muted">Взято останній рядок: ' + esc(R.dups.join(', ')) + '</div></div>';
+  html += '<div class="imp-box">' +
+    list('Зміни', d.changed.map(x => li('<b>' + esc(x.rec['Борт']) + '</b>: ' + x.diffs.map(df => esc(df.f) + ' ' + esc(df.from) + ' → ' + esc(df.to)).join('; '))), d.changed.length <= 15) +
+    (d.same.length ? '<div class="muted" style="padding:4px 0">Без змін: ' + d.same.length + '</div>' : '') + '</div>';
+  if (d.added.length) {
+    html += '<div class="imp-box imp-warn"><h3>Немає в таблиці (' + d.added.length + ')</h3>' +
+      '<div class="muted">' + esc(d.added.map(r => r['Борт']).join(', ')) + '</div>' +
+      '<label class="imp-opt"><input type="checkbox" id="flightAdd"> Додати їх як нові борти' + (d.added[0]['Тип'] ? ' (тип: ' + esc(d.added[0]['Тип']) + ')' : '') + '</label>' +
+      '<div class="muted">Без галочки ці номери буде пропущено — можливо, в номері помилка.</div></div>';
+  }
+  html += '<div class="meta">Змінюються лише «' + esc(c.status) + '» і «БГ». Інші борти й інші поля (тип, локація, примітка, склад…) не змінюються.</div>';
+  document.getElementById('importPreview').innerHTML = html;
+}
+
 /** Свіжі дані з таблиці — перерахувати попередній перегляд, зберігши вибір для відсутніх бортів. */
 function refreshImportPreview() {
+  if (IMPORT.mode === 'flight') {
+    const a = document.getElementById('flightAdd'), on = a && a.checked;
+    flightDiff(); renderFlightPreview();
+    const a2 = document.getElementById('flightAdd'); if (a2) a2.checked = on;
+    return;
+  }
   const r = document.querySelector('input[name="impMissing"]:checked'), sel = document.getElementById('impMissingStatus');
   const choice = r ? r.value : 'keep', st = sel ? sel.value : null;
   IMPORT.diff = importDiff(IMPORT.rows);
@@ -1686,16 +1824,28 @@ async function applyImport() {
   if (QUEUE.length) { toast('Спершу відправте невідправлені зміни (' + QUEUE.length + '), потім імпортуйте.', true); flush(); return; }
   if (!navigator.onLine) { toast('Для імпорту потрібен інтернет', true); return; }
   const r = document.querySelector('input[name="impMissing"]:checked');
-  let missing = r ? r.value : 'keep';
+  let missing = r ? r.value : 'keep', rows = IMPORT.rows;
   if (missing === 'status') missing = 'status:' + document.getElementById('impMissingStatus').value;
+  if (IMPORT.mode === 'flight') {
+    // лише статус і БГ; нові борти — тільки якщо поставили галочку
+    missing = 'keep';
+    const add = document.getElementById('flightAdd'), addNew = !!(add && add.checked), c = SERVER.config, known = {};
+    SERVER.rows.forEach(x => { known[norm(x[c.key])] = 1; });
+    rows = IMPORT.rows.filter(x => addNew || known[norm(x['Борт'])]).map(x => {
+      const o = { 'Борт': x['Борт'] }; o[c.status] = x['Статус']; o['БГ'] = x['БГ'];
+      if (!known[norm(x['Борт'])] && x['Тип']) o['Тип'] = x['Тип'];
+      return o;
+    });
+    if (!rows.length) { toast('Немає що застосовувати: жодного з цих бортів немає в таблиці', true); return; }
+  }
   if (!IMPORT.id) IMPORT.id = uid();
   importButtons('preview', true);
   try {
-    const j = await api({ action: 'import', id: IMPORT.id, rows: IMPORT.rows, missing: missing });
+    const j = await api({ action: 'import', id: IMPORT.id, rows: rows, missing: missing });
     OFFLINE = false; LAST_ERROR = '';
     setServer(j.data); applyMe(j.me);
     const sm = j.summary || {};
-    toast(sm.repeated ? 'Цей імпорт уже застосовано' : 'Імпорт: нових ' + sm.added + ', змінено ' + sm.changed +
+    toast(sm.repeated ? 'Цей імпорт уже застосовано' : (IMPORT.mode === 'flight' ? 'Обліт: ' : 'Імпорт: ') + 'нових ' + sm.added + ', змінено ' + sm.changed +
       (sm.deleted ? ', видалено ' + sm.deleted : '') + ', без змін ' + sm.unchanged);
     IMPORT = null; document.getElementById('importText').value = '';
     showList();
